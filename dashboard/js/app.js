@@ -295,13 +295,43 @@ function uniqueTimestamps(series) {
 }
 
 function formatTime(iso) {
-    const d = new Date(iso);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (!iso) return "-";
+
+    // Ensure timestamp has timezone marker. If not, assume UTC by adding Z
+    let isoStr = String(iso).trim();
+    if (!isoStr.match(/Z$|[+-]\d{2}:\d{2}$/)) {
+        isoStr += "Z";
+    }
+
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return "-";
+
+    // Get local time components - getHours() etc. return LOCAL time in browser's timezone
+    const h = String(d.getHours()).padStart(2, '0');
+    const m = String(d.getMinutes()).padStart(2, '0');
+    const s = String(d.getSeconds()).padStart(2, '0');
+    return `${h}:${m}:${s}`;
 }
 function formatDateTime(iso) {
     if (!iso) return "-";
-    const d = new Date(iso);
-    return d.toLocaleString();
+
+    // Ensure timestamp has timezone marker. If not, assume UTC by adding Z
+    let isoStr = String(iso).trim();
+    if (!isoStr.match(/Z$|[+-]\d{2}:\d{2}$/)) {
+        isoStr += "Z";
+    }
+
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return "-";
+
+    // Get local date-time components - these methods return LOCAL time in browser's timezone
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const h = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    const s = String(d.getSeconds()).padStart(2, '0');
+    return `${mm}/${dd}/${yyyy} ${h}:${min}:${s}`;
 }
 function relativeTime(iso) {
     if (!iso) return "-";

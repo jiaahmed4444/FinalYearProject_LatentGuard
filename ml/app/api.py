@@ -38,12 +38,16 @@ ML_DIR = Path(__file__).resolve().parents[1]
 
 
 def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
+    from datetime import timezone
     out = dict(doc)
     if "_id" in out:
         out["_id"] = str(out["_id"])
     if "timestamp" in out and out["timestamp"] is not None:
         ts = out["timestamp"]
         if hasattr(ts, "isoformat"):
+            # Ensure timezone-aware. If naive, assume UTC.
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
             out["timestamp"] = ts.isoformat()
     # Overrides (FR4.5) carry a datetime each. Serialize so the dashboard
     # can render relative times without parsing BSON.
@@ -53,6 +57,9 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
             o = dict(o)
             at = o.get("at")
             if hasattr(at, "isoformat"):
+                # Ensure timezone-aware. If naive, assume UTC.
+                if at.tzinfo is None:
+                    at = at.replace(tzinfo=timezone.utc)
                 o["at"] = at.isoformat()
             cleaned.append(o)
         out["overrides"] = cleaned

@@ -7,6 +7,7 @@ services:
       - "27017:27017"
     environment:
       MONGO_INITDB_DATABASE: latentguard
+      TZ: UTC
     volumes:
       - mongo-data:/data/db
     networks:
@@ -87,6 +88,7 @@ services:
       LLM_PROVIDER: "stub"
       # GEMINI_API_KEY: ""
       # GEMINI_MODEL: "gemini-1.5-flash-latest"   # override only if you have paid tier access
+      TZ: UTC
     volumes:
       - ../ml/models:/app/models      # trained artifacts persist & are host-editable
       - ../datasets/raw:/app/csic_raw # cached CSIC downloads
@@ -130,6 +132,7 @@ services:
       # so docker healthchecks still work; /__threatintel and /__safe-mode
       # require a valid bearer token.
       JWT_SECRET: "dev-only-secret-change-me-for-anything-non-local"
+      TZ: UTC
     depends_on:
       - mongo
       - ml
@@ -148,6 +151,8 @@ services:
     restart: unless-stopped
     ports:
       - "3000:80"
+    environment:
+      TZ: UTC
     volumes:
       - ../dashboard:/usr/share/nginx/html:ro
     networks:

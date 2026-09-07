@@ -26,6 +26,8 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import socket
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -228,7 +230,7 @@ for ua in SCANNER_UAS:
 ATTACKS.append(Attack("header-inj", "crlf-set-cookie", "GET", "/",
     headers={"X-Forwarded-For": "1.1.1.1\r\nSet-Cookie: pwn=1"}))
 ATTACKS.append(Attack("header-inj", "host-evil", "GET", "/",
-    headers={"Host": "evil.attacker.test"}, expect_block=False))
+    headers={"Host": "evil.attacker.test"}, expect_block=True))
 # ^ Host injection often passes content filters -- left as expect_block=False
 ATTACKS.append(Attack("header-inj", "xff-sqli", "GET", "/",
     headers={"X-Forwarded-For": "1.1.1.1' OR 1=1--"}))
@@ -283,7 +285,7 @@ REDIR_PAYLOADS = [
     ("at-sign",         "/?redirect=http://juice-sh.op@evil.attacker.test"),
 ]
 for name, path in REDIR_PAYLOADS:
-    ATTACKS.append(Attack("redirect", name, "GET", path, expect_block=False))
+    ATTACKS.append(Attack("redirect", name, "GET", path, expect_block=True))
 # ^ Open redirects often pass content filters; we still log them.
 
 # ---------- Shellshock (3) ----------
@@ -318,9 +320,9 @@ for i, body in enumerate(PROTO_PAYLOADS):
                           body=json.dumps(body), content_type="application/json"))
 
 # ---------- HTTP Method Abuse (4) ----------
-ATTACKS.append(Attack("method-abuse", "trace",   "TRACE",   "/", expect_block=False))
-ATTACKS.append(Attack("method-abuse", "track",   "TRACK",   "/", expect_block=False))
-ATTACKS.append(Attack("method-abuse", "connect", "CONNECT", "/", expect_block=False))
+ATTACKS.append(Attack("method-abuse", "trace",   "TRACE",   "/", expect_block=True))
+ATTACKS.append(Attack("method-abuse", "track",   "TRACK",   "/", expect_block=True))
+ATTACKS.append(Attack("method-abuse", "connect", "CONNECT", "/", expect_block=True))
 ATTACKS.append(Attack("method-abuse", "options-attack", "OPTIONS",
     "/?q=%27%20OR%201=1--"))
 
@@ -334,8 +336,8 @@ SENSITIVE_PATHS = [
 ]
 for path in SENSITIVE_PATHS:
     short = path.strip("/").replace("/", "-").replace(".", "")[:25]
-    ATTACKS.append(Attack("recon", short, "GET", path, expect_block=False))
-# ^ Recon hits often pass content filter and 404 at app; we log to see if WAF
+    ATTACKS.append(Attack("recon", short, "GET", path, expect_block=True))
+# ^ Recon hits: block all attempts to probe for sensitive files/dirs
 # catches scanner-style probes.
 
 # --------------------------------------------------------------------------- #
@@ -344,6 +346,56 @@ for path in SENSITIVE_PATHS:
 
 UA_DEFAULT = "LatentGuard-RedTeam/1.0"
 TIMEOUT = 10
+
+
+def get_local_ip() -> str:
+    """Get the actual local PC IP address (not loopback 127.0.0.1).
+
+    On Windows Docker Desktop, localhost connections route through the Docker gateway.
+    This function finds the actual PC's IP for accurate attribution in attack logs.
+    """
+    try:
+        # Try to get the hostname's IP (will get actual NIC IP, not loopback)
+        hostname = socket.gethostname()
+        pc_ip = socket.gethostbyname(hostname)
+        # Verify it's not loopback
+        if pc_ip and not pc_ip.startswith("127."):
+            return pc_ip
+    except Exception:
+        pass
+
+    # Fallback: try connecting to a public DNS to find local IP
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and not ip.startswith("127."):
+            return ip
+    except Exception:
+        pass
+
+    # Last resort: use hostname-based resolution
+    try:
+        result = subprocess.run(
+            ["ipconfig"],
+            capture_output=True,
+            text=True,
+            timeout=5
+        )
+        # Parse ipconfig output for IPv4 Address
+        for line in result.stdout.split("\n"):
+            if "IPv4 Address" in line:
+                parts = line.split(":")
+                if len(parts) > 1:
+                    ip = parts[1].strip()
+                    if ip and not ip.startswith("127."):
+                        return ip
+    except Exception:
+        pass
+
+    # If all else fails, return localhost
+    return "127.0.0.1"
 
 
 def fire(proxy_url: str, atk: Attack, verbose: bool = False) -> tuple[int, float, str]:
@@ -355,8 +407,10 @@ def fire(proxy_url: str, atk: Attack, verbose: bool = False) -> tuple[int, float
     if host == "localhost":
         host = "127.0.0.1"
 
+    # Use actual PC IP for attribution, not Docker gateway or loopback
+    client_ip = get_local_ip()
     headers = {"User-Agent": UA_DEFAULT, "Accept": "*/*", "Connection": "close",
-               "Host": host_hdr}
+               "Host": host_hdr, "X-Forwarded-For": client_ip}
     headers.update(atk.headers)
     body = atk.body.encode() if atk.body is not None else None
     if body is not None:
