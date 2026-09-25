@@ -1,0 +1,26 @@
+{
+  "version": "ae-20260910-202557",
+  "trained_at": "2026-09-10T20:25:57.092286+00:00",
+  "samples": 39633,
+  "feature_names": [
+    "length",
+    "entropy",
+    "token_count",
+    "special_ratio",
+    "digit_ratio",
+    "uppercase_ratio",
+    "method_is_post",
+    "ngram3_entropy",
+    "ngram3_unique_ratio",
+    "ngram4_entropy",
+    "ngram4_unique_ratio"
+  ],
+  "bottleneck": 4,
+  "threshold": 0.2800876796245575,
+  "threshold_percentile": 99.0,
+  "recon_error_p50": 0.00803533848375082,
+  "recon_error_p95": 0.10743563324213029,
+  "recon_error_p99": 0.2800876796245575,
+  "epochs_run": 6,
+  "augmented_with_mongo": true
+}

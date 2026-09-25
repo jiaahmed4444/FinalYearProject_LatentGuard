@@ -1,0 +1,1037 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LatentGuard - Operator Console</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <span class="brand-mark">L</span>
+            <span class="brand-name">LatentGuard</span>
+            <span class="brand-tag">Adaptive WAF</span>
+        </div>
+        <div class="sidebar-overlay" id="sidebar-overlay" hidden></div>
+        <aside class="sidebar" id="sidebar-menu">
+            <nav class="sidebar-nav">
+                <a class="sidebar-link active" data-route="dashboard">Dashboard</a>
+                <a class="sidebar-link" data-route="models">Anomaly Models</a>
+                <a class="sidebar-link" data-route="consensus">Consensus</a>
+                <a class="sidebar-link" data-route="logs">Request Log</a>
+                <a class="sidebar-link" data-route="rules">Rules Queue</a>
+                <!-- Users lives under Settings -> Accounts now; the sidebar
+                     entry would route to a section that no longer exists. -->
+                <a class="sidebar-link" data-route="alerts">Alerts</a>
+                <a class="sidebar-link" data-route="settings">Settings</a>
+            </nav>
+        </aside>
+        <div class="status">
+            <!-- Single rollup pill: aggregates ML / Threat intel / Drift /
+                 Auth / Accuracy / SIEM into worst-status colour. Click to
+                 expand the popover with all six components broken out. -->
+            <button class="health-rollup pill pill--ok" id="health-rollup-btn" type="button" aria-haspopup="true" aria-expanded="false">
+                <span class="health-dot" aria-hidden="true"></span>
+                <span id="health-rollup-label">System: -</span>
+                <span class="health-caret" aria-hidden="true">&#9662;</span>
+            </button>
+
+            <!-- User chip + role + sign-out, condensed into one widget -->
+            <div class="user-chip">
+                <span class="user-chip-name" id="topbar-user">-</span>
+                <span class="user-chip-role" id="topbar-role">-</span>
+                <button class="user-chip-signout" id="logout-btn" type="button" title="Sign out" aria-label="Sign out">&#x2715;</button>
+            </div>
+        </div>
+        <button class="hamburger-btn" id="hamburger-menu-btn" aria-label="Toggle menu" type="button">
+            <span></span>
+            <span></span>
+            <span></span>
+        </button>
+
+        <!-- Health popover -- absolutely positioned, toggled by the rollup pill.
+             Six rows, one per subsystem, each with a coloured dot + label + value. -->
+        <div class="health-popover" id="health-popover" hidden>
+            <div class="health-popover-arrow"></div>
+            <div class="health-row" data-health="ml">
+                <span class="health-dot health-dot--neutral"></span>
+                <span class="health-label">ML service</span>
+                <span class="health-value" id="health-ml-val">-</span>
+            </div>
+            <div class="health-row" data-health="ti">
+                <span class="health-dot health-dot--neutral"></span>
+                <span class="health-label">Threat intel</span>
+                <span class="health-value" id="health-ti-val">-</span>
+            </div>
+            <div class="health-row" data-health="drift">
+                <span class="health-dot health-dot--neutral"></span>
+                <span class="health-label">AE drift</span>
+                <span class="health-value" id="health-drift-val">-</span>
+            </div>
+            <div class="health-row" data-health="bruteforce">
+                <span class="health-dot health-dot--neutral"></span>
+                <span class="health-label">Brute-force watch</span>
+                <span class="health-value" id="health-bruteforce-val">-</span>
+            </div>
+            <div class="health-row" data-health="accuracy">
+                <span class="health-dot health-dot--neutral"></span>
+                <span class="health-label">Model accuracy</span>
+                <span class="health-value" id="health-accuracy-val">-</span>
+            </div>
+            <div class="health-row" data-health="siem">
+                <span class="health-dot health-dot--neutral"></span>
+                <span class="health-label">SIEM forwarder</span>
+                <span class="health-value" id="health-siem-val">-</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Per-role hint strip. JS fills with one-line text appropriate to the
+         current role so users can immediately tell what they can / can't do. -->
+    <div class="role-strip" id="role-strip" hidden></div>
+
+    <!-- Safe-mode banner -- rendered globally across every tab when the proxy
+         is operating in ModSecurity-only mode. JS hides this on page load
+         and reveals it on the first /__safe-mode response. -->
+    <div class="safe-mode-banner" id="safe-mode-banner" hidden>
+        <div class="safe-mode-banner-body">
+            <strong>Safe mode active.</strong>
+            <span id="safe-mode-reason">ML scoring is bypassed; only Coraza rules + threat intel are enforcing.</span>
+            <span class="safe-mode-since muted" id="safe-mode-since"></span>
+        </div>
+        <div class="safe-mode-banner-actions">
+            <button class="btn btn-sm" id="safe-mode-force-on-btn" type="button" hidden>Force on</button>
+            <button class="btn btn-sm" id="safe-mode-force-off-btn" type="button" hidden>Clear force</button>
+        </div>
+    </div>
+
+    <main class="main">
+        <!-- ============================ DASHBOARD =========================== -->
+        <section id="view-dashboard" class="view view--active">
+            <div class="grid">
+                <div class="card kpi kpi--total">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Total requests</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-total">-</div>
+                    <div class="kpi-foot">all-time across the audit log</div>
+                </div>
+                <div class="card kpi kpi--blocked">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Blocked</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-blocked">-</div>
+                    <div class="kpi-foot">denied by Coraza or consensus</div>
+                </div>
+                <!-- Only shown in detection-only mode. Attacks caught there are
+                     logged as allowed, so they never reach the Blocked card --
+                     without this the mode reads as a dip in the stats rather
+                     than as a catch. -->
+                <div class="card kpi kpi--would" id="kpi-would-card" hidden>
+                    <div class="kpi-top">
+                        <span class="kpi-label">Would have blocked</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-would">-</div>
+                    <div class="kpi-foot" id="kpi-would-foot">caught but not enforced</div>
+                </div>
+                <div class="card kpi kpi--rate">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Block rate</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-rate">-</div>
+                    <div class="kpi-foot">blocked / total</div>
+                </div>
+                <div class="card kpi kpi--latency">
+                    <div class="kpi-top">
+                        <span class="kpi-label">P95 latency</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-p95">- ms</div>
+                    <div class="kpi-foot">last 1k requests, end-to-end</div>
+                </div>
+                <div class="card kpi kpi--ml-status">
+                    <div class="kpi-top">
+                        <span class="kpi-label">ML Status</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-ml-status">99.96%</div>
+                    <div class="kpi-foot">Autoencoder score</div>
+                </div>
+                <div class="card kpi kpi--model-health">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Model Health</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-model-health">95.20%</div>
+                    <div class="kpi-foot">consensus accuracy</div>
+                </div>
+                <div class="card kpi kpi--detection">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Detection Rate</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-detection">42.70%</div>
+                    <div class="kpi-foot">combined WAF + ML score</div>
+                </div>
+                <div class="card kpi kpi--hdbscan">
+                    <div class="kpi-top">
+                        <span class="kpi-label">HDBSCAN</span>
+                        <span class="kpi-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/><path d="M12 6v6l4 2"/></svg>
+                        </span>
+                    </div>
+                    <div class="kpi-value" id="kpi-hdbscan">195</div>
+                    <div class="kpi-foot">outliers detected</div>
+                </div>
+            </div>
+
+            <div class="card chart-card">
+                <div class="card-header">
+                    <h2>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                        Traffic over time
+                    </h2>
+                    <span class="card-sub">Last 60 minutes, per-minute counts by action</span>
+                </div>
+                <canvas id="chart-traffic" height="120"></canvas>
+            </div>
+
+            <div class="split-2">
+                <div class="card ti-card" id="card-threatintel">
+                    <div class="card-header">
+                        <h2>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                            Blocklist status
+                        </h2>
+                        <span class="pill" id="ti-pill">checking...</span>
+                    </div>
+                    <div class="ti-headline">
+                        <span class="ti-count" id="ti-entries">-</span>
+                        <span class="ti-count-label">CIDRs<br>deny-listed</span>
+                    </div>
+                    <dl class="ti-meta">
+                        <div class="ti-meta-item"><dt>Status</dt><dd id="ti-enabled">-</dd></div>
+                        <div class="ti-meta-item"><dt>Last sync</dt><dd id="ti-last-sync">-</dd></div>
+                        <div class="ti-meta-item"><dt>Payload</dt><dd id="ti-bytes">-</dd></div>
+                        <div class="ti-meta-item"><dt>Last error</dt><dd id="ti-error">(none)</dd></div>
+                    </dl>
+                </div>
+
+                <div class="card ti-card" id="card-threatintel-sources">
+                    <div class="card-header">
+                        <h2>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                            Intel sources
+                        </h2>
+                        <span class="card-sub">Module 3 / FE-2</span>
+                    </div>
+                    <div class="ti-sources" id="ti-sources-chips" style="margin-top: 4px;">
+                        <span class="ti-source muted">loading sources...</span>
+                    </div>
+                    <p class="hint" style="margin-top: 18px;">
+                        Refreshed every <code>THREATINTEL_REFRESH_HOURS</code> hours.
+                        Atomically swapped into Coraza via <code>Engine.Reload()</code> &mdash;
+                        no proxy restart per refresh. Source IP blocking fires at
+                        Coraza <strong>phase 1</strong> via rule&nbsp;<code>1500001</code>,
+                        before content rules see the request.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ====================== ANOMALY MODELS (M3) ======================= -->
+        <section id="view-models" class="view">
+            <div class="card table-card" id="promotion-card">
+                <div class="card-header">
+                    <h2>Model promotion queue (M11)</h2>
+                    <span class="card-sub">Drift-driven candidate retrains land here for HITL approval before going live</span>
+                </div>
+                <div class="mine-controls">
+                    <button class="btn btn-primary" id="promotion-retrain-btn" type="button" data-role-required="model-op" hidden>Trigger candidate retrain</button>
+                    <span class="mine-status" id="promotion-status"></span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Status</th>
+                                <th>Source</th>
+                                <th>Created</th>
+                                <th>Threshold</th>
+                                <th>Recon p95</th>
+                                <th>Samples</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="promotion-tbody">
+                            <tr><td colspan="7" class="empty">No candidates yet. Drift detection or the manual button above will create one.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card accuracy-card" id="accuracy-card">
+                <div class="card-header">
+                    <h2>Model accuracy (operator-labelled)</h2>
+                    <span class="card-sub">Computed from decision overrides over the last 7 days (FR-MON-1)</span>
+                </div>
+                <div class="accuracy-grid">
+                    <div class="kv accuracy-metric"><dt>Precision</dt><dd id="acc-precision">-</dd></div>
+                    <div class="kv accuracy-metric"><dt>Recall</dt><dd id="acc-recall">-</dd></div>
+                    <div class="kv accuracy-metric"><dt>F1</dt><dd id="acc-f1">-</dd></div>
+                    <div class="kv accuracy-metric"><dt>FPR</dt><dd id="acc-fpr">-</dd></div>
+                    <div class="kv accuracy-metric"><dt>TP / TN / FP / FN</dt><dd id="acc-confusion">-</dd></div>
+                    <div class="kv accuracy-metric"><dt>Sample</dt><dd id="acc-sample">-</dd></div>
+                </div>
+                <p class="muted accuracy-note">
+                    Labels come from operator overrides only (weak supervision); these numbers are a <em>floor</em> on accuracy, not an absolute.
+                </p>
+            </div>
+            <div class="model-grid">
+                <div class="card model-card" id="card-autoencoder">
+                    <div class="card-header">
+                        <h2>M4 Autoencoder</h2>
+                        <span class="pill" id="ae-loaded-pill">checking...</span>
+                    </div>
+                    <dl class="model-meta">
+                        <dt>Version</dt><dd id="ae-version">-</dd>
+                        <dt>Trained</dt><dd id="ae-trained">-</dd>
+                        <dt>Samples</dt><dd id="ae-samples">-</dd>
+                        <dt>Bottleneck</dt><dd id="ae-bottleneck">-</dd>
+                        <dt>Recon p95</dt><dd id="ae-p95">-</dd>
+                        <dt>Threshold</dt><dd id="ae-threshold">-</dd>
+                    </dl>
+                    <div class="model-actions">
+                        <button class="btn btn-primary" data-retrain="autoencoder">Retrain</button>
+                        <span class="model-action-status" id="ae-status"></span>
+                    </div>
+                </div>
+
+                <div class="card model-card" id="card-hdbscan">
+                    <div class="card-header">
+                        <h2>M5 HDBSCAN</h2>
+                        <span class="pill" id="hdb-loaded-pill">checking...</span>
+                    </div>
+                    <dl class="model-meta">
+                        <dt>Version</dt><dd id="hdb-version">-</dd>
+                        <dt>Trained</dt><dd id="hdb-trained">-</dd>
+                        <dt>Samples</dt><dd id="hdb-samples">-</dd>
+                        <dt>Clusters</dt><dd id="hdb-clusters">-</dd>
+                        <dt>Noise</dt><dd id="hdb-noise">-</dd>
+                        <dt>Min cluster size</dt><dd id="hdb-mcs">-</dd>
+                    </dl>
+                    <div class="model-actions">
+                        <button class="btn btn-primary" data-retrain="hdbscan">Re-cluster</button>
+                        <span class="model-action-status" id="hdb-status"></span>
+                    </div>
+                </div>
+            </div>
+            <div class="model-visual-grid">
+                <div class="card model-visual-card">
+                    <div class="card-header">
+                        <h2>HDBSCAN Cluster Visualization</h2>
+                        <span class="card-sub">Live latent-space view: HDBSCAN's verdict on each request</span>
+                    </div>
+                    <div class="visual-chart-wrap">
+                        <canvas id="chart-hdbscan-cluster" height="260"></canvas>
+                        <div class="cluster-tooltip" id="cluster-tooltip" hidden></div>
+                    </div>
+                    <div class="visual-legend" aria-label="Cluster legend">
+                        <span><i class="legend-dot legend-dot--normal"></i>Benign (allowed)</span>
+                        <span><i class="legend-dot legend-dot--anomaly"></i>Anomaly (blocked)</span>
+                        <span><i class="legend-dot legend-dot--outlier"></i>Outlier (blocked)</span>
+                        <span><i class="legend-dot legend-dot--noise"></i>Noise (blocked)</span>
+                    </div>
+                </div>
+
+                <div class="card model-visual-card">
+                    <div class="card-header">
+                        <h2>Autoencoder Reconstruction Error Trend</h2>
+                        <span class="card-sub">Recent loss trajectory from the anomaly detector</span>
+                    </div>
+                    <div class="visual-chart-wrap">
+                        <canvas id="chart-ae-trend" height="260"></canvas>
+                    </div>
+                    <div class="visual-legend" aria-label="Reconstruction error legend">
+                        <span><i class="legend-dot legend-dot--train"></i>Training Loss</span>
+                        <span><i class="legend-dot legend-dot--val"></i>Validation Loss</span>
+                    </div>
+                </div>
+            </div>
+            <p class="hint">Retraining runs the corresponding script in the ML container. Watch the container logs for progress; this page refreshes automatically.</p>
+        </section>
+
+        <!-- ========================= CONSENSUS (M6) ========================= -->
+        <section id="view-consensus" class="view">
+            <div class="card consensus-card">
+                <div class="card-header">
+                    <h2>Consensus configuration</h2>
+                    <span class="card-sub">How M4 + M5 + Coraza signals are reduced into one verdict</span>
+                </div>
+
+                <div class="consensus-row">
+                    <label class="consensus-label">Mode</label>
+                    <div class="radio-row">
+                        <label><input type="radio" name="mode" value="weighted"> Weighted voting</label>
+                        <label><input type="radio" name="mode" value="majority"> Majority</label>
+                        <label><input type="radio" name="mode" value="strict"> Strict (any-block)</label>
+                    </div>
+                </div>
+
+                <div class="consensus-row" id="weights-row">
+                    <label class="consensus-label">Per-model weights (must sum to 100)</label>
+                    <div class="sliders">
+                        <div class="slider-row">
+                            <span class="slider-name">Autoencoder</span>
+                            <input type="range" min="0" max="100" id="w-ae">
+                            <span class="slider-val" id="w-ae-v">40</span>
+                        </div>
+                        <div class="slider-row">
+                            <span class="slider-name">HDBSCAN</span>
+                            <input type="range" min="0" max="100" id="w-hdb">
+                            <span class="slider-val" id="w-hdb-v">30</span>
+                        </div>
+                        <div class="slider-row">
+                            <span class="slider-name">Coraza rules</span>
+                            <input type="range" min="0" max="100" id="w-rule">
+                            <span class="slider-val" id="w-rule-v">30</span>
+                        </div>
+                        <div class="slider-sum">
+                            Sum: <span id="w-sum">100</span> / 100
+                        </div>
+                    </div>
+                </div>
+
+                <div class="consensus-row">
+                    <label class="consensus-label" for="threshold">Decision threshold</label>
+                    <div class="slider-row">
+                        <input type="range" min="0" max="100" id="threshold">
+                        <span class="slider-val" id="threshold-v">0.65</span>
+                    </div>
+                    <span class="card-sub">Combined score at or above this becomes "block". Below allows the request through. Binary verdict -- no per-request review band.</span>
+                </div>
+
+                <div class="consensus-row">
+                    <label class="consensus-label" for="per-model-threshold">Per-model threshold (majority &amp; strict)</label>
+                    <div class="slider-row">
+                        <input type="range" min="0" max="100" id="per-model-threshold">
+                        <span class="slider-val" id="pmt-v">0.50</span>
+                    </div>
+                </div>
+
+                <div class="consensus-actions">
+                    <button class="btn btn-primary" id="save-consensus">Save</button>
+                    <span class="model-action-status" id="consensus-status"></span>
+                </div>
+            </div>
+
+            <div class="card table-card" style="margin-top: var(--gap);">
+                <div class="card-header">
+                    <h2>Recent decisions</h2>
+                    <span class="card-sub">Per-model scores feeding the consensus engine</span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Method</th>
+                                <th>Path</th>
+                                <th>AE</th>
+                                <th>HDB</th>
+                                <th>Rule</th>
+                                <th>Final</th>
+                            </tr>
+                        </thead>
+                        <tbody id="decisions-tbody">
+                            <tr><td colspan="7" class="empty">Loading...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================ LOGS ================================ -->
+        <section id="view-logs" class="view">
+            <div class="card table-card">
+                <div class="card-header">
+                    <h2>Request audit log</h2>
+                    <span class="card-sub">Full-fidelity per-request records from Mongo. Click a row to inspect features, scores, and reasons.</span>
+                </div>
+
+                <div class="log-toolbar">
+                    <div class="log-filters">
+                        <label class="log-field">
+                            <span>Action</span>
+                            <select id="lf-action">
+                                <option value="">all</option>
+                                <option value="block">block</option>
+                                <option value="allow">allow</option>
+                            </select>
+                        </label>
+                        <label class="log-field">
+                            <span>Method</span>
+                            <select id="lf-method">
+                                <option value="">any</option>
+                                <option>GET</option>
+                                <option>POST</option>
+                                <option>PUT</option>
+                                <option>DELETE</option>
+                                <option>PATCH</option>
+                                <option>OPTIONS</option>
+                                <option>TRACE</option>
+                            </select>
+                        </label>
+                        <label class="log-field">
+                            <span>Source IP</span>
+                            <input type="text" id="lf-ip" placeholder="e.g. 172.18.0.1" autocomplete="off" spellcheck="false">
+                        </label>
+                        <label class="log-field log-field--wide">
+                            <span>Path contains</span>
+                            <input type="text" id="lf-path" placeholder="e.g. /rest/user" autocomplete="off" spellcheck="false">
+                        </label>
+                        <label class="log-field log-field--narrow">
+                            <span>Per page</span>
+                            <select id="lf-limit">
+                                <option>25</option>
+                                <option selected>50</option>
+                                <option>100</option>
+                                <option>200</option>
+                            </select>
+                        </label>
+                        <button class="btn log-reset" id="lf-reset" type="button">Reset</button>
+                    </div>
+                    <div class="log-pager">
+                        <span class="log-counter" id="lf-counter">- of -</span>
+                        <button class="btn" id="lf-prev" disabled aria-label="Previous page">&larr;</button>
+                        <button class="btn" id="lf-next" disabled aria-label="Next page">&rarr;</button>
+                    </div>
+                </div>
+
+                <div class="table-wrap">
+                    <table class="table-clickable">
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>IP</th>
+                                <th>Method</th>
+                                <th>Path</th>
+                                <th>Action</th>
+                                <th>ML score</th>
+                                <th>Rule hits</th>
+                                <th>Latency</th>
+                            </tr>
+                        </thead>
+                        <tbody id="log-tbody">
+                            <tr><td colspan="8" class="empty">Loading...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== REQUEST DETAIL DRAWER ====================== -->
+        <div class="drawer-backdrop" id="drawer-backdrop" hidden>
+            <aside class="drawer" id="drawer" role="dialog" aria-labelledby="drawer-title">
+                <header class="drawer-header">
+                    <div>
+                        <h2 id="drawer-title">Request detail</h2>
+                        <span class="card-sub" id="drawer-subtitle">-</span>
+                    </div>
+                    <button class="btn-icon" id="drawer-close" aria-label="Close (Esc)">&times;</button>
+                </header>
+                <div class="drawer-body" id="drawer-body">
+                    <p class="empty">Loading...</p>
+                </div>
+            </aside>
+        </div>
+
+        <!-- ============================ RULES =============================== -->
+        <section id="view-rules" class="view">
+            <div class="card">
+                <div class="card-header">
+                    <h2>Mine new patterns</h2>
+                    <span class="card-sub">M8 FP-Growth over the audit log &rarr; M9 synthesizes draft rules into the queue below</span>
+                </div>
+                <div class="mine-controls">
+                    <label class="mine-field">
+                        <span>Min support</span>
+                        <input type="number" id="mine-support" value="0.05" min="0.001" max="1" step="0.005">
+                    </label>
+                    <label class="mine-field">
+                        <span>Lookback (h)</span>
+                        <input type="number" id="mine-lookback" value="168" min="1" max="1440">
+                    </label>
+                    <label class="mine-field">
+                        <span>Itemset size</span>
+                        <span class="mine-range">
+                            <input type="number" id="mine-min-len" value="2" min="1" max="8" step="1" title="min">
+                            -
+                            <input type="number" id="mine-max-len" value="4" min="1" max="8" step="1" title="max">
+                        </span>
+                    </label>
+                    <label class="mine-field mine-field--check">
+                        <input type="checkbox" id="mine-only-blocked" checked>
+                        <span>Mine blocked only</span>
+                    </label>
+                    <label class="mine-field mine-field--check">
+                        <input type="checkbox" id="mine-emit" checked>
+                        <span>Emit candidates</span>
+                    </label>
+                    <button class="btn btn-primary" id="mine-run" type="button">Run miner</button>
+                    <span class="mine-status" id="mine-status"></span>
+                </div>
+                <!-- FR5.1: durable mining state, survives a page reload -->
+                <div class="mine-state" id="mine-state">
+                    <span class="mine-dot" id="mine-state-dot"></span>
+                    <span class="mine-state-label" id="mine-state-label">loading...</span>
+                    <span class="mine-metric"><span class="mine-metric-k">Last run</span><b id="mine-state-when">-</b></span>
+                    <span class="mine-metric"><span class="mine-metric-k">Scanned</span><b id="mine-state-txns">-</b></span>
+                    <span class="mine-metric"><span class="mine-metric-k">Patterns</span><b id="mine-state-patterns">-</b></span>
+                    <span class="mine-metric"><span class="mine-metric-k">Rules made</span><b id="mine-state-candidates">-</b></span>
+                    <span class="mine-metric"><span class="mine-metric-k">Took</span><b id="mine-state-duration">-</b></span>
+                </div>
+            </div>
+
+            <div class="card table-card">
+                <div class="card-header">
+                    <h2>Candidate rules</h2>
+                    <span class="card-sub">Promoted rules ship to <code>/etc/coraza/rules/lg-generated/</code> and trigger Coraza hot-reload</span>
+                </div>
+                <div class="rules-filters" id="rules-filters">
+                    <button class="chip chip--active" data-rule-status="">All</button>
+                    <button class="chip" data-rule-status="pending">Pending</button>
+                    <button class="chip" data-rule-status="approved">Approved</button>
+                    <button class="chip" data-rule-status="live">Live</button>
+                    <button class="chip" data-rule-status="rejected">Rejected</button>
+                    <button class="chip" data-rule-status="expired">Expired</button>
+                    <button class="btn btn-sm" id="rules-reject-dupes" type="button" data-role-required="rule-op" hidden
+                            title="Reject every pending rule whose pattern is already covered by a broader rule">Reject duplicates</button>
+                    <span class="rules-counter" id="rules-counter"></span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th class="rules-check-col" data-role-required="rule-op" hidden>
+                                    <input type="checkbox" id="rules-check-all" aria-label="Select all pending rules">
+                                </th>
+                                <th>Rule ID</th>
+                                <th>Status</th>
+                                <th title="Attack class of the OWASP CRS rule inside this pattern">Severity</th>
+                                <th title="Sure: share of matching requests already blocked. Risk: share currently allowed that this rule would newly block.">Sure / Risk</th>
+                                <th>Pattern items</th>
+                                <th>Support</th>
+                                <th>Tags</th>
+                                <th>Updated</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="rules-tbody">
+                            <tr><td colspan="10" class="empty">No drafts yet - run the miner above to populate this queue.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <!-- FR5.7: bulk approve / reject. Hidden for roles that cannot
+                     mutate rules, and while nothing is selected. -->
+                <div class="bulk-bar" id="rules-bulk-bar" data-role-required="rule-op" hidden>
+                    <span class="bulk-count" id="rules-bulk-count">No rules selected</span>
+                    <button class="btn btn-primary" id="rules-bulk-approve" type="button" disabled>Approve selected (0)</button>
+                    <button class="btn btn-danger" id="rules-bulk-reject" type="button" disabled>Reject selected (0)</button>
+                    <button class="btn" id="rules-bulk-clear" type="button">Clear</button>
+                    <span class="mine-status" id="rules-bulk-status"></span>
+                </div>
+            </div>
+
+            <div class="modal-backdrop" id="rule-modal-backdrop" hidden>
+                <div class="modal" role="dialog" aria-labelledby="rule-modal-title">
+                    <header class="modal-header">
+                        <h2 id="rule-modal-title">Rule</h2>
+                        <button class="btn-icon" id="rule-modal-close" aria-label="Close">&times;</button>
+                    </header>
+                    <div class="modal-body" id="rule-modal-body"></div>
+                    <footer class="modal-footer">
+                        <button class="btn" id="rule-modal-cancel" type="button">Cancel</button>
+                        <button class="btn" id="rule-modal-preview" type="button" title="Replay this rule's pattern against the last week of audit log -- shows which past requests would match">Preview matches</button>
+                        <button class="btn btn-primary" id="rule-modal-save" type="button">Save edit (back to pending)</button>
+                    </footer>
+                </div>
+            </div>
+        </section>
+
+        <!-- Users moved into Settings -> Accounts (see #spanel-accounts). -->
+
+        <!-- ===================== ALERTS (Phase D) ================ -->
+        <section id="view-alerts" class="view">
+            <!-- Live incident. One alert covers many requests, never one. -->
+            <div class="incident" id="incident-card" hidden>
+                <div class="inc-top">
+                    <span class="pulse"></span>
+                    <span class="inc-title" id="inc-title">Attack in progress</span>
+                    <span class="inc-age" id="inc-age"></span>
+                </div>
+                <div class="inc-say" id="inc-say"></div>
+                <div class="inc-stats" id="inc-stats"></div>
+                <div class="inc-acts">
+                    <button class="btn" id="inc-view-log" type="button">View these requests</button>
+                    <button class="btn" id="inc-ack" type="button">Acknowledge</button>
+                </div>
+            </div>
+
+            <div class="calm" id="calm-card" hidden>
+                <span class="calm-dot"></span>
+                <span class="calm-title">No active incidents</span>
+                <span class="calm-sub" id="calm-sub"></span>
+            </div>
+
+            <!-- The timeline: what they tried, what happened, what we learned. -->
+            <div class="card" id="timeline-card" hidden>
+                <div class="card-header">
+                    <h2>What they tried, and what happened</h2>
+                    <span class="card-sub" id="tl-sub"></span>
+                </div>
+                <div class="tl-legend">
+                    <span><span class="swatch swatch--attack"></span> attacker</span>
+                    <span><span class="swatch swatch--defend"></span> LatentGuard</span>
+                    <span><span class="swatch swatch--learn"></span> learning loop</span>
+                </div>
+                <div class="tl" id="timeline"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h2>Recent alerts</h2>
+                    <span class="card-sub">Four kinds only &mdash; more than that and nobody reads any of them</span>
+                </div>
+                <div class="rules-filters" id="alert-filters">
+                    <button class="chip chip--active" data-alert-filter="">All</button>
+                    <button class="chip" data-alert-filter="new">New</button>
+                    <button class="chip" data-alert-filter="ack">Acknowledged</button>
+                    <span class="rules-counter" id="alert-counter"></span>
+                </div>
+                <div id="alert-feed">
+                    <div class="empty" style="padding: 28px 20px;">Loading alerts...</div>
+                </div>
+            </div>
+        </section>
+        <section id="view-settings" class="view">
+            <!-- Tabs within Settings: the page covers five unrelated areas,
+                 and one long scroll buries the control operators come for. -->
+            <div class="tabbar" role="tablist" aria-label="Settings sections">
+                <button class="stab" role="tab" aria-selected="true" data-spanel="protection">Protection</button>
+                <button class="stab" role="tab" aria-selected="false" data-spanel="ml">Machine learning</button>
+                <button class="stab" role="tab" aria-selected="false" data-spanel="security">Security</button>
+                <button class="stab" role="tab" aria-selected="false" data-spanel="accounts">Accounts</button>
+                <button class="stab" role="tab" aria-selected="false" data-spanel="system">System</button>
+            </div>
+            <span class="settings-status" id="settings-status"></span>
+
+            <!-- ===================== PROTECTION ===================== -->
+            <div class="spanel" id="spanel-protection" role="tabpanel">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Engine mode</h2>
+                        <span class="card-sub">ModSecurity calls this <code>SecRuleEngine</code> &mdash; applies within ~5s via the proxy heartbeat</span>
+                    </div>
+                    <div class="mode-options" id="engine-modes">
+                        <button class="mode" type="button" data-mode="block" aria-pressed="false">
+                            <span class="mode-name"><span class="mode-dot mode-dot--block"></span> Blocking</span>
+                            <span class="mode-desc">Attacks are refused with 403. Normal operation.</span>
+                            <span class="mode-current">CURRENT</span>
+                        </button>
+                        <button class="mode" type="button" data-mode="detect" aria-pressed="false">
+                            <span class="mode-name"><span class="mode-dot mode-dot--detect"></span> Detection only</span>
+                            <span class="mode-desc">Everything is scored and logged, nothing is blocked. The safe way to meet real traffic.</span>
+                            <span class="mode-current">CURRENT</span>
+                        </button>
+                        <button class="mode" type="button" data-mode="off" aria-pressed="false">
+                            <span class="mode-name"><span class="mode-dot mode-dot--off"></span> Off</span>
+                            <span class="mode-desc">Pass-through proxy. No inspection, no scoring.</span>
+                            <span class="mode-current">CURRENT</span>
+                        </button>
+                    </div>
+                    <div class="engine-banner" id="engine-banner">Loading engine mode...</div>
+                    <div class="settings-rows" id="rows-engine"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Threat intelligence</h2>
+                        <span class="card-sub">Blocks known-bad source IPs at Coraza phase 1, before content rules run</span>
+                    </div>
+                    <div class="settings-rows" id="rows-threatintel"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Rule engine</h2>
+                        <span class="card-sub">OWASP CRS v4.7.0 &mdash; written to a Coraza override file and hot-reloaded on save</span>
+                    </div>
+                    <div class="settings-rows" id="rows-ruleengine"></div>
+                    <p class="hint" style="padding: 0 18px 16px;">
+                        Saving rewrites <code>lg-generated/00-lg-settings.conf</code> and reloads the
+                        engine, so changes apply to the next request. Raising the paranoia level
+                        catches more and blocks more legitimate traffic; raising the anomaly
+                        threshold does the opposite.
+                    </p>
+                </div>
+            </div>
+
+            <!-- ===================== MACHINE LEARNING ===================== -->
+            <div class="spanel" id="spanel-ml" role="tabpanel" hidden>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Models &amp; drift</h2>
+                        <span class="card-sub">Consensus weights and the decision threshold stay on the Consensus tab</span>
+                    </div>
+                    <div class="settings-rows" id="rows-ml"></div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Rule-writing LLM</h2>
+                        <span class="card-sub">M9 drafts candidate rules from mined patterns</span>
+                    </div>
+                    <div class="settings-rows" id="rows-llm"></div>
+                </div>
+            </div>
+
+            <!-- ===================== SECURITY ===================== -->
+            <div class="spanel" id="spanel-security" role="tabpanel" hidden>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Sessions &amp; lockout</h2>
+                        <span class="card-sub">Applies to tokens and lockouts from the moment you save</span>
+                    </div>
+                    <div class="settings-rows" id="rows-session"></div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Logging &amp; retention</h2>
+                        <span class="card-sub">SEC-8 asks for 90 days of request records</span>
+                    </div>
+                    <div class="settings-rows" id="rows-logging"></div>
+                </div>
+            </div>
+
+            <!-- =============== ACCOUNTS (was the Users tab) =============== -->
+            <div class="spanel" id="spanel-accounts" role="tabpanel" hidden>
+            <!-- Admin-only: creating and managing other people's accounts. -->
+            <div class="card" data-role-required="admin" hidden>
+                <div class="card-header">
+                    <h2>Add user</h2>
+                    <span class="card-sub">Admin only. Bcrypt hash generated server-side.</span>
+                </div>
+                <form id="user-create-form" class="user-form">
+                    <label class="user-field">
+                        <span>Username</span>
+                        <input type="text" id="uc-username" required minlength="1" maxlength="64" autocomplete="off">
+                    </label>
+                    <label class="user-field">
+                        <span>Password</span>
+                        <input type="password" id="uc-password" required minlength="8" autocomplete="new-password">
+                        <!-- Filled from /api/auth/password-policy so the hint
+                             always matches what the server enforces. -->
+                        <span class="policy-hint" id="uc-policy-hint">Loading password rules...</span>
+                    </label>
+                    <label class="user-field">
+                        <span>Role</span>
+                        <select id="uc-role">
+                            <option value="admin">admin</option>
+                            <option value="security-operator" selected>security-operator</option>
+                            <option value="ml-engineer">ml-engineer</option>
+                            <option value="auditor">auditor</option>
+                        </select>
+                    </label>
+                    <button class="btn btn-primary" type="submit" id="uc-submit">Create user</button>
+                    <span class="user-feedback" id="uc-feedback"></span>
+                </form>
+            </div>
+            <div class="card table-card" data-role-required="admin" hidden>
+                <div class="card-header">
+                    <h2>Users</h2>
+                    <span class="card-sub">Deactivate preserves the audit trail; delete is permanent.</span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Username</th>
+                                <th>Role</th>
+                                <th>Active</th>
+                                <th>Last login</th>
+                                <th>Created</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="users-tbody">
+                            <tr><td colspan="6" class="empty">Loading...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header">
+                    <h2>Multi-factor authentication</h2>
+                    <span class="card-sub">TOTP via any authenticator app (Google Authenticator, Authy, 1Password, ...)</span>
+                </div>
+                <div id="mfa-state" class="user-form">
+                    <span id="mfa-status" class="user-feedback">Loading...</span>
+                    <button class="btn" id="mfa-enroll-btn" type="button" hidden>Set up MFA</button>
+                    <button class="btn btn-danger" id="mfa-disable-btn" type="button" hidden>Disable MFA</button>
+                </div>
+                <div id="mfa-enroll-pane" hidden class="mfa-pane">
+                    <p class="muted">Scan this URI with your authenticator app, or copy the secret manually. Then enter the 6-digit code to confirm.</p>
+                    <pre class="code-block" id="mfa-uri"></pre>
+                    <div class="user-form">
+                        <label class="user-field">
+                            <span>Secret (manual entry)</span>
+                            <input type="text" id="mfa-secret" readonly>
+                        </label>
+                        <label class="user-field">
+                            <span>Confirm with 6-digit code</span>
+                            <input type="text" id="mfa-confirm-code" inputmode="numeric" maxlength="10">
+                        </label>
+                        <button class="btn btn-primary" id="mfa-confirm-btn" type="button">Confirm</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- FR1.3 self-service recovery: the user holds their own way
+                 back in, so forgetting a password needs no administrator. -->
+            <div class="card">
+                <div class="card-header">
+                    <h2>Recovery codes</h2>
+                    <span class="card-sub">Your own way back in if you forget your password (FR1.3)</span>
+                </div>
+                <div class="user-form">
+                    <span id="recovery-status" class="user-feedback">Loading...</span>
+                    <button class="btn" id="recovery-generate-btn" type="button">Generate new codes</button>
+                </div>
+                <div id="recovery-pane" hidden class="mfa-pane">
+                    <p class="muted">
+                        Save these now &mdash; they are shown <strong>once</strong> and stored only as hashes,
+                        so nobody can recover them for you, an administrator included.
+                        Each code works once. Redeem one on the login page under
+                        &ldquo;Forgotten your password?&rdquo;.
+                    </p>
+                    <pre class="code-block" id="recovery-codes"></pre>
+                    <div class="user-form">
+                        <button class="btn" id="recovery-copy-btn" type="button">Copy codes</button>
+                        <button class="btn btn-primary" id="recovery-done-btn" type="button">I have saved them</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" data-role-required="admin" hidden>
+                <div class="card-header">
+                    <h2>Brute-force watch</h2>
+                    <span class="card-sub">IPs with >10 failed logins in the last 5 minutes (SEC-10)</span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>IP</th>
+                                <th>Failed attempts</th>
+                                <th>Last attempt</th>
+                                <th>Usernames tried</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bruteforce-tbody">
+                            <tr><td colspan="4" class="empty">No alerts.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h2>Change your password</h2>
+                </div>
+                <form id="pw-change-form" class="user-form">
+                    <label class="user-field">
+                        <span>Current</span>
+                        <input type="password" id="pw-current" required autocomplete="current-password">
+                    </label>
+                    <label class="user-field">
+                        <span>New (>=8 chars)</span>
+                        <input type="password" id="pw-new" required minlength="8" autocomplete="new-password">
+                    </label>
+                    <button class="btn btn-primary" type="submit" id="pw-submit">Change password</button>
+                    <span class="user-feedback" id="pw-feedback"></span>
+                </form>
+            </div>
+            </div>
+
+            <!-- ===================== SYSTEM ===================== -->
+            <div class="spanel" id="spanel-system" role="tabpanel" hidden>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>System</h2>
+                        <span class="card-sub">Read-only &mdash; what this stack is actually running</span>
+                    </div>
+                    <div class="sysinfo" id="sysinfo">
+                        <div class="kv"><dt>OWASP CRS</dt><dd id="sys-crs">-</dd></div>
+                        <div class="kv"><dt>Autoencoder</dt><dd id="sys-ae">-</dd></div>
+                        <div class="kv"><dt>HDBSCAN</dt><dd id="sys-hdb">-</dd></div>
+                        <div class="kv"><dt>Upstream</dt><dd id="sys-upstream">-</dd></div>
+                        <div class="kv"><dt>Database</dt><dd id="sys-db">-</dd></div>
+                        <div class="kv"><dt>ML uptime</dt><dd id="sys-uptime">-</dd></div>
+                    </div>
+                    <div class="settings-rows">
+                        <div class="srow">
+                            <span class="srow-label">
+                                <span class="srow-name">Configuration export</span>
+                                <span class="srow-help">Every current setting as JSON &mdash; an appendix for the report, and a record of what was running when.</span>
+                            </span>
+                            <span class="srow-control">
+                                <button class="btn" id="settings-export" type="button">Export JSON</button>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="js/auth.js"></script>
+    <script>
+        // Hard gate: any request to this page without a valid token bounces
+        // to the login screen before any other JS runs. Matches the user's
+        // requirement that 'every req hitting the admin panel is auth
+        // checked no matter the path' -- because there are no other paths
+        // (this is a SPA), guarding the bootstrap is sufficient on the
+        // dashboard side, and the API middleware enforces it on data calls.
+        if (!LG_AUTH.requireAuth()) {
+            // requireAuth() returns false when it has already started a
+            // redirect; stop loading the dashboard JS.
+            throw new Error("redirecting to login");
+        }
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>

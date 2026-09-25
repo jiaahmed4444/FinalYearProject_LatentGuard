@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LatentGuard - Sign in</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="assets/style.css">
+</head>
+<body class="login-body">
+    <main class="login-wrap">
+        <div class="login-card">
+            <div class="login-brand">
+                <span class="brand-mark">L</span>
+                <div>
+                    <div class="brand-name">LatentGuard</div>
+                    <div class="brand-tag">Operator Console</div>
+                </div>
+            </div>
+
+            <h1 class="login-title">Sign in</h1>
+            <p class="login-sub">Authenticate to access the admin panel.</p>
+
+            <form id="login-form" class="login-form" autocomplete="on">
+                <label class="login-field">
+                    <span>Username</span>
+                    <input type="text" id="login-username" name="username" autocomplete="username" required autofocus>
+                </label>
+                <label class="login-field">
+                    <span>Password</span>
+                    <input type="password" id="login-password" name="password" autocomplete="current-password" required>
+                </label>
+                <label class="login-field" id="login-mfa-field" hidden>
+                    <span>Authenticator code</span>
+                    <input type="text" id="login-mfa" inputmode="numeric" pattern="[0-9]*" maxlength="10" autocomplete="one-time-code" placeholder="6-digit code">
+                </label>
+                <label class="login-remember">
+                    <input type="checkbox" id="login-remember" name="remember">
+                    <span>Stay signed in for 30 days</span>
+                </label>
+                <button type="submit" class="btn btn-primary login-submit" id="login-submit">Sign in</button>
+                <p class="login-error" id="login-error" hidden></p>
+                <button type="button" class="login-link" id="show-recovery">Forgotten your password?</button>
+            </form>
+
+            <!-- FR1.3: redeem a one-time code issued by an admin. No mail
+                 server exists, so recovery is admin-issued and handed over
+                 out of band; the user still sets their own password here. -->
+            <form id="recovery-form" class="login-form" hidden autocomplete="off">
+                <p class="login-sub recovery-intro">
+                    Enter one of your recovery codes and choose a new password.
+                    No recovery codes saved? Ask an administrator to issue you
+                    a one-time reset code instead.
+                </p>
+                <label class="login-field">
+                    <span>Username</span>
+                    <input type="text" id="rec-username" autocomplete="username" required>
+                </label>
+                <label class="login-field">
+                    <span>Reset code</span>
+                    <input type="text" id="rec-code" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" required>
+                </label>
+                <label class="login-field">
+                    <span>New password</span>
+                    <input type="password" id="rec-password" autocomplete="new-password" required>
+                    <span class="policy-hint" id="rec-policy-hint">Loading password rules...</span>
+                </label>
+                <button type="submit" class="btn btn-primary login-submit" id="rec-submit">Set new password</button>
+                <p class="login-error" id="rec-error" hidden></p>
+                <button type="button" class="login-link" id="show-login">Back to sign in</button>
+            </form>
+
+            <div class="login-warnings" id="login-warnings" hidden></div>
+
+            <footer class="login-footer">
+                FYP demo build · single-admin auth · M10 RBAC deferred
+            </footer>
+        </div>
+    </main>
+
+    <script src="js/auth.js"></script>
+    <script src="js/login.js"></script>
+</body>
+</html>
