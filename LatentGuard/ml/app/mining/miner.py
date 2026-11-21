@@ -70,6 +70,7 @@ class Pattern:
     support_count: int   # absolute count
     length: int          # len(items)
     sample_request_ids: list[str] = field(default_factory=list)
+    sample: dict[str, Any] | None = None  # one real request this pattern matched
 
     def fingerprint(self) -> str:
         # Stable identifier used to dedupe patterns across miner runs.
@@ -83,6 +84,7 @@ class Pattern:
             "length": self.length,
             "fingerprint": self.fingerprint(),
             "sample_request_ids": list(self.sample_request_ids),
+            "sample": self.sample,
         }
 
 
@@ -148,7 +150,7 @@ def record_to_items(record: dict[str, Any]) -> list[str]:
 def _load_transactions(
     collection,
     cfg: MinerConfig,
-) -> tuple[list[list[str]], list[str]]:
+) -> tuple[list[list[str]], list[str], list[dict[str, Any]]]:
     query: dict[str, Any] = {}
     if cfg.only_blocked:
         query["final_action"] = "block"
@@ -165,6 +167,7 @@ def _load_transactions(
         "rule_hits": 1,
         "source_ip": 1,
         "canonical_body": 1,
+        "canonical_query": 1,
         "ml_anomaly_score": 1,
         "ml_outlier_score": 1,
     }
@@ -177,13 +180,22 @@ def _load_transactions(
 
     transactions: list[list[str]] = []
     request_ids: list[str] = []
+    details: list[dict[str, Any]] = []
     for doc in cursor:
         items = record_to_items(doc)
         if not items:
             continue
         transactions.append(items)
         request_ids.append(str(doc.get("request_id", "")))
-    return transactions, request_ids
+        details.append(
+            {
+                "request_id": str(doc.get("request_id", "")),
+                "method": (doc.get("method") or "").upper(),
+                "path": doc.get("path") or doc.get("canonical_path") or "",
+                "query": doc.get("canonical_query") or "",
+            }
+        )
+    return transactions, request_ids, details
 
 
 def _samples_for_itemset(
@@ -202,6 +214,20 @@ def _samples_for_itemset(
     return out
 
 
+def _sample_for_itemset(
+    items: Iterable[str],
+    transactions: list[list[str]],
+    request_ids: list[str],
+    details: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Return the first transaction's detail dict matching `items`, or None."""
+    target = set(items)
+    for tx, _rid, detail in zip(transactions, request_ids, details):
+        if target.issubset(set(tx)):
+            return detail
+    return None
+
+
 def mine_patterns(collection, cfg: MinerConfig | None = None) -> dict[str, Any]:
     """Run FP-Growth over the audit log and return ranked patterns.
 
@@ -211,7 +237,7 @@ def mine_patterns(collection, cfg: MinerConfig | None = None) -> dict[str, Any]:
     cfg = cfg or MinerConfig()
     started = time.time()
 
-    transactions, request_ids = _load_transactions(collection, cfg)
+    transactions, request_ids, details = _load_transactions(collection, cfg)
     if not transactions:
         return {
             "ok": True,
@@ -263,6 +289,7 @@ def mine_patterns(collection, cfg: MinerConfig | None = None) -> dict[str, Any]:
             support_count=int(round(support * n_tx)),
             length=int(row["length"]),
             sample_request_ids=_samples_for_itemset(items, transactions, request_ids),
+            sample=_sample_for_itemset(items, transactions, request_ids, details),
         )
         patterns.append(pat)
 
