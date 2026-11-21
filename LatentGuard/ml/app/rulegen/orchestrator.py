@@ -25,7 +25,13 @@ from typing import Any
 
 from ..db import requests_collection
 from .scoring import MODSEC_SEVERITY, score_candidate
-from .store import RULE_ID_BASE, RuleStatus, upsert_candidate
+from .store import (
+    RULE_ID_BASE,
+    RuleStatus,
+    approve_rule,
+    mark_auto_approved,
+    upsert_candidate,
+)
 
 logger = logging.getLogger("latentguard.ml.rulegen.orchestrator")
 
@@ -163,15 +169,17 @@ def _stub_render(
 
 def _render(
     items: list[str], rule_id: int, provider: str, modsec_severity: str = "WARNING"
-) -> tuple[str, str, str]:
-    """Returns (rule_text, message, provider_used).
+) -> tuple[str, str, str | None, str]:
+    """Returns (rule_text, message, explanation, provider_used).
 
     Pluggable provider dispatch. Each external provider returns either
-    (rule_text, msg) on success or None on failure -- which always falls
-    back to the stub renderer so the pipeline never breaks just because
-    an API call timed out or the key expired. The orchestrator records
-    the provider that actually produced the rule so the dashboard can
-    surface "drafted by gemini" vs "drafted by stub" per candidate.
+    (rule_text, msg, explanation) on success or None on failure -- which
+    always falls back to the stub renderer so the pipeline never breaks
+    just because an API call timed out or the key expired. The orchestrator
+    records the provider that actually produced the rule so the dashboard
+    can surface "drafted by gemini" vs "drafted by stub" per candidate.
+    The stub renderer has no commentary of its own, so its explanation is
+    always None.
     """
     if provider == "gemini":
         from . import llm_gemini
@@ -180,8 +188,8 @@ def _render(
         else:
             out = llm_gemini.render(items, rule_id)
             if out is not None:
-                rule_text, msg = out
-                return rule_text, msg, "gemini"
+                rule_text, msg, explanation = out
+                return rule_text, msg, explanation, "gemini"
             logger.info("orchestrator: gemini render failed, falling back to stub")
     elif provider == "openai" and not os.environ.get("OPENAI_API_KEY"):
         logger.info("orchestrator: OPENAI_API_KEY missing, falling back to stub")
@@ -194,7 +202,7 @@ def _render(
             provider,
         )
     rule_text, msg = _stub_render(items, rule_id, modsec_severity)
-    return rule_text, msg, "stub"
+    return rule_text, msg, None, "stub"
 
 
 def mark_redundant_rules() -> int:
@@ -267,12 +275,14 @@ def generate_candidates(
 ) -> dict[str, Any]:
     """Take mining patterns, emit candidate rules into rules_queue.
 
-    Returns a summary of what was inserted vs refreshed vs skipped.
+    Returns a summary of what was inserted vs refreshed vs skipped, plus
+    which rule_ids (if any) were auto-promoted straight to live this run.
     """
+    from .. import settings
+
     # Explicit argument wins (the mining form can override per run), then the
     # Settings page, then the legacy env var.
     if not provider:
-        from .. import settings
         provider = str(
             settings.env_fallback("llm_provider", os.environ.get("LLM_PROVIDER"))
             or "stub"
@@ -281,6 +291,8 @@ def generate_candidates(
     inserted: list[int] = []
     refreshed: list[int] = []
     skipped: list[dict[str, Any]] = []
+    auto_approved: list[int] = []
+    auto_approved_this_run = 0
 
     if max_to_emit is None:
         from .. import settings as _settings
@@ -318,7 +330,7 @@ def generate_candidates(
         # once the store gives us the final id. Simpler: render with a
         # placeholder, store it, then patch rule_text with the real id.
         placeholder_id = RULE_ID_BASE
-        rule_text, message, provider_used = _render(
+        rule_text, message, explanation, provider_used = _render(
             items, placeholder_id, provider, modsec_severity
         )
 
@@ -332,6 +344,8 @@ def generate_candidates(
             source="mining",
             scoring=scoring,
             modsec_severity=modsec_severity,
+            explanation=explanation,
+            sample=pat.get("sample"),
         )
 
         if doc is None:
@@ -352,10 +366,40 @@ def generate_candidates(
 
         if was_inserted:
             inserted.append(real_id)
+            # Auto-approve is a trust tier on top of the normal pending queue:
+            # only a fresh insert is eligible, never a refreshed duplicate --
+            # an operator may already have looked at that fingerprint, and
+            # re-surfacing it should not silently promote it behind their
+            # back. The stub renderer never qualifies regardless of how the
+            # numbers land, since it has no LLM commentary to show for it.
+            if (
+                settings.get("auto_approve_enabled")
+                and provider_used != "stub"
+                and auto_approved_this_run < settings.get("auto_approve_max_per_run")
+            ):
+                # Missing data must never read as eligible: default the
+                # confidence side low and the false-positive side high so an
+                # unscored candidate (confidence is None) always fails below.
+                confidence_pct = (scoring.get("confidence") or 0) * 100
+                fp_pct = (scoring.get("expected_fp_rate") or 100) * 100
+                if (
+                    confidence_pct >= settings.get("auto_approve_min_confidence_pct")
+                    and fp_pct <= settings.get("auto_approve_max_fp_rate_pct")
+                ):
+                    approve_rule(real_id, actor="system (auto-approve)")
+                    mark_auto_approved(real_id)
+                    auto_approved.append(real_id)
+                    auto_approved_this_run += 1
         else:
             refreshed.append(real_id)
 
     redundant = mark_redundant_rules()
+
+    if auto_approved:
+        # Mirrors the bulk-approve endpoint: promotion to disk + the proxy
+        # hot-reload runs ONCE after the whole batch, not once per rule.
+        from . import promoter
+        promoter.promote_approved()
 
     return {
         "ok": True,
@@ -366,6 +410,7 @@ def generate_candidates(
         "inserted": inserted,
         "refreshed": refreshed,
         "skipped": skipped,
+        "auto_approved": auto_approved,
         "total_patterns": len(patterns),
         "emitted": len(inserted) + len(refreshed),
     }
