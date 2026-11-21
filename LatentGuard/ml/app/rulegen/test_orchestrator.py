@@ -77,6 +77,24 @@ def _fake_score_high(*_args, **_kwargs) -> dict:
     }
 
 
+def _fake_score_perfect(*_args, **_kwargs) -> dict:
+    """A pattern that is 100% blocked already -- a MEASURED, genuine 0.0
+    expected_fp_rate, not a missing/unscored value. Regression fixture for
+    the falsy-zero bug: `0.0 or 100` would wrongly read this as unscored
+    and exclude the single best-possible candidate from auto-approval."""
+    return {
+        "severity": "CRITICAL",
+        "severity_rule": 942100,
+        "severity_rank": 3,
+        "confidence": 1.0,
+        "expected_fp_rate": 0.0,
+        "scored_at": datetime.now(timezone.utc),
+        "scored_sample": 20,
+        "scored_matched": 20,
+        "scored_lookback_hours": 168,
+    }
+
+
 def _fake_gemini_render(items: list[str], rule_id: int):
     text = (
         f'SecRule ARGS "@contains test" '
@@ -113,6 +131,44 @@ def test_high_confidence_llm_pattern_auto_approves_when_enabled():
         assert doc["status"] == RuleStatus.LIVE, doc
         assert doc["auto_approved"] is True, doc
         print("PASS high-confidence gemini-drafted pattern auto-approves when enabled")
+    finally:
+        orchestrator.score_candidate = orig_score
+        llm_gemini.is_available = orig_available
+        llm_gemini.render = orig_render
+        _restore_settings(before)
+        _cleanup([fp])
+
+
+def test_perfect_zero_fp_rate_pattern_still_auto_approves():
+    """A measured expected_fp_rate of exactly 0.0 (the best possible score,
+    not a missing one) must still clear the max-fp-rate threshold and
+    auto-approve -- regression test for the `0.0 or 100` falsy-zero bug."""
+    fp = TEST_FP_PREFIX + "perfect-zero-fp"
+    _cleanup([fp])
+    before = _set_auto_approve_settings(
+        auto_approve_enabled=True,
+        auto_approve_min_confidence_pct=90,
+        auto_approve_max_fp_rate_pct=5,
+        auto_approve_max_per_run=3,
+    )
+    orig_score = orchestrator.score_candidate
+    orig_available = llm_gemini.is_available
+    orig_render = llm_gemini.render
+    orchestrator.score_candidate = _fake_score_perfect
+    llm_gemini.is_available = lambda: True
+    llm_gemini.render = _fake_gemini_render
+    try:
+        pattern = {"items": ["path:/rest", "rule:942100"], "fingerprint": fp}
+        result = orchestrator.generate_candidates([pattern], provider="gemini")
+
+        assert result["inserted"], result
+        rule_id = result["inserted"][0]
+        assert result["auto_approved"] == [rule_id], result
+
+        doc = rules_collection().find_one({"rule_id": rule_id})
+        assert doc["status"] == RuleStatus.LIVE, doc
+        assert doc["auto_approved"] is True, doc
+        print("PASS a measured 0.0 expected_fp_rate still auto-approves (not read as unscored)")
     finally:
         orchestrator.score_candidate = orig_score
         llm_gemini.is_available = orig_available

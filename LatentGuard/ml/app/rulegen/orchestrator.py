@@ -380,8 +380,14 @@ def generate_candidates(
                 # Missing data must never read as eligible: default the
                 # confidence side low and the false-positive side high so an
                 # unscored candidate (confidence is None) always fails below.
+                # `or` would also catch a MEASURED 0.0 -- a perfect, zero-FP
+                # candidate -- because 0.0 is falsy in Python, which is the
+                # opposite of what "missing data" should mean. Check for
+                # None explicitly so a genuine 0.0 reads as maximally
+                # eligible rather than as unscored.
                 confidence_pct = (scoring.get("confidence") or 0) * 100
-                fp_pct = (scoring.get("expected_fp_rate") or 100) * 100
+                fp_rate = scoring.get("expected_fp_rate")
+                fp_pct = 100.0 if fp_rate is None else fp_rate * 100
                 if (
                     confidence_pct >= settings.get("auto_approve_min_confidence_pct")
                     and fp_pct <= settings.get("auto_approve_max_fp_rate_pct")
