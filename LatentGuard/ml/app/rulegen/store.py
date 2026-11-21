@@ -19,6 +19,9 @@ Collection: rules_queue (already declared in db.py). Document shape:
   promoted_at         datetime | None   when written to disk + reloaded
   notes               str               operator notes from the UI
   edit_history        [dict]            audit trail of edits / state changes
+  explanation         str | None        LLM commentary on why the pattern matches
+  sample              dict | None       representative sample request (e.g. path/query)
+  auto_approved       bool              set via mark_auto_approved() by the approve step
 
 State machine (enforced in the helpers below):
 
@@ -85,6 +88,15 @@ class CandidateRule:
     # against the audit log). Absent/None means "not scored", which the
     # dashboard shows as "--" rather than as a measured zero.
     scoring: dict[str, Any] = field(default_factory=dict)
+    # LLM-authored commentary (M9 rulegen) explaining why the pattern looks
+    # malicious, plus a representative sample request. Both are metadata
+    # about the pattern, not an operator edit, so they refresh on every
+    # re-surfacing the same way message/tags do -- see upsert_candidate.
+    explanation: str | None = None
+    sample: dict[str, Any] | None = None
+    # Set later by the approve step (Task 6) via mark_auto_approved(), not
+    # at construction time.
+    auto_approved: bool = False
 
     def to_doc(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
@@ -100,6 +112,9 @@ class CandidateRule:
             "status": self.status,
             "notes": self.notes,
             "scoring": dict(self.scoring),
+            "explanation": self.explanation,
+            "sample": dict(self.sample) if self.sample is not None else None,
+            "auto_approved": self.auto_approved,
             "created_at": now,
             "updated_at": now,
             "approved_at": None,
@@ -166,6 +181,8 @@ def upsert_candidate(
     source: str = "mining",
     scoring: dict[str, Any] | None = None,
     modsec_severity: str | None = None,
+    explanation: str | None = None,
+    sample: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Insert a new candidate, or refresh metadata on a duplicate fingerprint.
 
@@ -187,6 +204,8 @@ def upsert_candidate(
             "updated_at": now,
             "message": message,
             "tags": list(tags),
+            "explanation": explanation,
+            "sample": dict(sample) if sample is not None else None,
         }
         if scoring:
             refreshed_fields["scoring"] = dict(scoring)
@@ -220,6 +239,8 @@ def upsert_candidate(
         provider=provider,
         source=source,
         scoring=dict(scoring or {}),
+        explanation=explanation,
+        sample=dict(sample) if sample is not None else None,
     )
     doc = cand.to_doc()
     col.insert_one(doc)
@@ -355,4 +376,12 @@ def mark_promoted(rule_id: int) -> None:
     rules_collection().update_one(
         {"rule_id": int(rule_id)},
         {"$set": {"promoted_at": datetime.now(timezone.utc)}},
+    )
+
+
+def mark_auto_approved(rule_id: int) -> None:
+    _maybe_init()
+    rules_collection().update_one(
+        {"rule_id": int(rule_id)},
+        {"$set": {"auto_approved": True}},
     )
