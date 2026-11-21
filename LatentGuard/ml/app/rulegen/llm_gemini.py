@@ -1,6 +1,6 @@
 """Google Gemini provider for M9 rule synthesis.
 
-Uses Gemini 1.5 Flash via the public REST API (no SDK pulled in --
+Uses Gemini Flash-Lite via the public REST API (no SDK pulled in --
 httpx is already a dependency for the proxy /__reload call). The
 free tier (15 req/min, 1,500 req/day, 1M tokens/min) is more than
 enough for a demo and the keys are issued at aistudio.google.com.
@@ -18,6 +18,7 @@ sanity-check that the result starts with `SecRule` before returning.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -27,9 +28,14 @@ import httpx
 
 logger = logging.getLogger("latentguard.ml.rulegen.llm_gemini")
 
-# Hard-coded to 1.5 Flash because it's the free-tier sweet spot. Override
-# with GEMINI_MODEL if you have paid access and want 1.5 Pro / 2.0 Flash.
-DEFAULT_MODEL = "gemini-1.5-flash-latest"
+# "-latest" alias tracks whatever Google currently points it at, so this
+# doesn't go stale the way a pinned version (e.g. "gemini-1.5-flash-latest")
+# eventually does when that model generation is retired. flash-lite over
+# plain flash: as of this writing flash-latest returns 503 "high demand"
+# consistently on the free tier, while flash-lite-latest responds reliably
+# and is plenty for a short rule-drafting prompt. Override with GEMINI_MODEL
+# for a specific pinned version or the Pro tier.
+DEFAULT_MODEL = "gemini-flash-lite-latest"
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 _PROMPT = """You are a defensive web-application-firewall engineer.
@@ -60,8 +66,14 @@ CONSTRAINTS:
   leading comment.
 
 OUTPUT:
-Return the rule directives only. No prose. No code fences. The first
-non-comment line MUST start with `SecRule`.
+Return a single JSON object, no prose outside it and no code fences,
+with exactly these three keys:
+  "rule_text": the rule directives only (the first non-comment line
+    MUST start with `SecRule`),
+  "message": the same short msg text used inside the rule's msg:'...',
+  "explanation": one sentence, operator-facing, plain English, explaining
+    WHY this pattern was flagged -- i.e. what about the request behaviour
+    looked malicious -- not a restatement of the rule syntax.
 """
 
 
@@ -97,9 +109,12 @@ def _clean_output(text: str) -> str:
     return text
 
 
-def render(items: list[str], rule_id: int) -> tuple[str, str] | None:
-    """Render via Gemini. Returns (rule_text, msg) on success, None on
-    failure -- the orchestrator then falls back to the stub renderer.
+def render(items: list[str], rule_id: int) -> tuple[str, str, str | None] | None:
+    """Render via Gemini. Returns (rule_text, msg, explanation) on success,
+    None on failure -- the orchestrator then falls back to the stub
+    renderer. explanation is None when the model's response wasn't
+    parseable JSON (fail-soft) -- that alone is not a reason to fall back
+    to the stub renderer, since rule_text/msg are still usable.
     """
     key = _api_key()
     if key is None:
@@ -128,10 +143,33 @@ def render(items: list[str], rule_id: int) -> tuple[str, str] | None:
         logger.warning("gemini: malformed response: %s", exc)
         return None
 
-    rule_text = _clean_output(text)
-    if not rule_text:
+    cleaned = _clean_output(text)
+    if not cleaned:
         logger.warning("gemini: empty rule text")
         return None
+
+    rule_text: str
+    msg: str | None = None
+    explanation: str | None = None
+
+    parsed: dict[str, Any] | None = None
+    try:
+        candidate = json.loads(cleaned)
+        if isinstance(candidate, dict):
+            parsed = candidate
+    except json.JSONDecodeError:
+        parsed = None
+
+    if parsed is not None and isinstance(parsed.get("rule_text"), str) and parsed["rule_text"].strip():
+        rule_text = parsed["rule_text"].strip()
+        msg = parsed.get("message") if isinstance(parsed.get("message"), str) else None
+        explanation = parsed.get("explanation") if isinstance(parsed.get("explanation"), str) else None
+    else:
+        # Not parseable JSON, or missing rule_text -- fall back to today's
+        # behaviour: treat the whole cleaned text as the raw rule_text.
+        rule_text = cleaned
+        explanation = None
+
     if "SecRule" not in rule_text:
         logger.warning("gemini: output has no SecRule directive -- rejecting")
         return None
@@ -139,6 +177,7 @@ def render(items: list[str], rule_id: int) -> tuple[str, str] | None:
     if f"id:{rule_id}" not in rule_text:
         rule_text = re.sub(r"id:\d+", f"id:{rule_id}", rule_text, count=1)
 
-    msg_match = re.search(r"msg:'([^']+)'", rule_text)
-    msg = msg_match.group(1) if msg_match else f"LG mined: {', '.join(items)}"
-    return rule_text + ("\n" if not rule_text.endswith("\n") else ""), msg
+    if not msg:
+        msg_match = re.search(r"msg:'([^']+)'", rule_text)
+        msg = msg_match.group(1) if msg_match else f"LG mined: {', '.join(items)}"
+    return rule_text + ("\n" if not rule_text.endswith("\n") else ""), msg, explanation
