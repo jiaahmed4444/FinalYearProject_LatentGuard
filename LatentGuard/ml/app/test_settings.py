@@ -99,6 +99,30 @@ def test_secret_settings_are_flagged():
     print("PASS secret settings are marked as such")
 
 
+def test_auto_approve_specs_validate_and_round_trip():
+    """The four auto-approve thresholds are plain Specs: valid values pass
+    coercion, and out-of-range values are reported, not defaulted."""
+    ok, errors = coerce_and_validate({
+        "auto_approve_enabled": True,
+        "auto_approve_min_confidence_pct": "95",
+    })
+    assert not errors, errors
+    assert ok["auto_approve_enabled"] is True, ok
+    assert ok["auto_approve_min_confidence_pct"] == 95, ok
+    assert DEFAULTS["auto_approve_enabled"] is False
+    assert DEFAULTS["auto_approve_min_confidence_pct"] == 90
+    assert DEFAULTS["auto_approve_max_fp_rate_pct"] == 5
+    assert DEFAULTS["auto_approve_max_per_run"] == 3
+
+    _, errors = coerce_and_validate({"auto_approve_max_fp_rate_pct": 999})
+    assert errors and "auto_approve_max_fp_rate_pct" in errors[0], errors
+    _, errors = coerce_and_validate({"auto_approve_min_confidence_pct": 49})
+    assert errors and "auto_approve_min_confidence_pct" in errors[0], errors
+    _, errors = coerce_and_validate({"auto_approve_max_per_run": 0})
+    assert errors and "auto_approve_max_per_run" in errors[0], errors
+    print("PASS auto-approve settings validate, round-trip, and reject out-of-range")
+
+
 def test_several_errors_reported_together():
     _, errors = coerce_and_validate({"engine_mode": "nope", "jwt_ttl_hours": -5})
     assert len(errors) >= 2, errors

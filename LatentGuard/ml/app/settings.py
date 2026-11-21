@@ -145,6 +145,31 @@ SETTING_SPECS: dict[str, Spec] = {
         help="Most rules one miner run may create. The run reports how many patterns "
              "it found, so a cap that hides most of them is visible rather than silent.",
     ),
+    # ---- rule drafting trust tier -----------------------------------
+    "auto_approve_enabled": Spec(
+        label="Auto-approve LLM-drafted rules",
+        kind="bool", default=False,
+        help="Promote LLM-drafted rules straight to live when they clear every "
+             "threshold below. Off by default: every rule waits for an operator.",
+    ),
+    "auto_approve_min_confidence_pct": Spec(
+        label="Minimum confidence to auto-approve",
+        kind="int", default=90, minimum=50, maximum=100, unit="%",
+        help="A drafted rule must reach at least this confidence before it can be "
+             "auto-approved. Lower values let more rules through unreviewed.",
+    ),
+    "auto_approve_max_fp_rate_pct": Spec(
+        label="Maximum false-positive rate to auto-approve",
+        kind="int", default=5, minimum=0, maximum=50, unit="%",
+        help="Highest estimated false-positive rate a drafted rule may carry and "
+             "still be auto-approved. Measured against recent benign traffic.",
+    ),
+    "auto_approve_max_per_run": Spec(
+        label="Max auto-approvals per run",
+        kind="int", default=3, minimum=1, maximum=50, unit="rules",
+        help="Most rules one run may auto-approve. Any surplus stays pending for "
+             "operator review, so a single run cannot change the rule set in bulk.",
+    ),
     # ---- logging & retention ----------------------------------------
     "audit_retention_days": Spec(
         label="Audit log retention",
