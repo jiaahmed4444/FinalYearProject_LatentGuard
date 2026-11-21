@@ -117,7 +117,7 @@ def promote_approved() -> dict[str, Any]:
         except (KeyError, ValueError) as exc:
             logger.warning("promoter: skip rule %s: %s", rid, exc)
     written = _write_live_rules()
-    for rid in written:
+    for rid in flipped:
         mark_promoted(rid)
     reload_result = _trigger_proxy_reload()
     return {
@@ -137,3 +137,13 @@ def remove_expired() -> dict[str, Any]:
         "live_after": written,
         "reload": reload_result,
     }
+
+
+def undo_auto_approve(rule_id: int, actor: str) -> dict[str, Any]:
+    """Revert an auto-approved (live) rule back to pending, and resync disk
+    so its .conf file is removed from the generated directory and Coraza
+    reloads without it."""
+    from .store import _transition  # transition helper does state checks
+    doc = _transition(int(rule_id), RuleStatus.PENDING, actor, "auto-approve undone")
+    sync = remove_expired()
+    return {"ok": sync.get("ok", False), "rule": doc, "sync": sync}
