@@ -29,7 +29,7 @@ from .rulegen import (
     list_rules,
     reject_rule,
 )
-from .rulegen.promoter import promote_approved, remove_expired
+from .rulegen.promoter import promote_approved, remove_expired, undo_auto_approve
 from .users import Role
 
 logger = logging.getLogger("latentguard.ml.api")
@@ -670,7 +670,15 @@ _RETRAIN_MODULES = {
 def _run_training(module: str) -> None:
     log_path = ML_DIR / "models" / f"{module.split('.')[-1]}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-m", module]
+    # gotcha #20 (docs/gotchas.md): CSIC is tens of thousands of long-path
+    # rows; loaded uncapped it drowns the much smaller benign-crawler
+    # sample and the scaler never learns real short paths like "/", so the
+    # AE blocks ordinary browser traffic after retraining. Mirrors the cap
+    # applied in model_promotion.TRAIN_MAX_SAMPLES for the candidate path.
+    from .model_promotion import AE_THRESHOLD_PCT, TRAIN_MAX_SAMPLES
+    cmd = [sys.executable, "-m", module, "--max", str(TRAIN_MAX_SAMPLES)]
+    if module == _RETRAIN_MODULES["autoencoder"]:
+        cmd += ["--threshold-pct", str(AE_THRESHOLD_PCT)]
     logger.info("retrain: launching %s", " ".join(cmd))
     with open(log_path, "wb") as fp:
         rc = subprocess.call(cmd, cwd=str(ML_DIR), stdout=fp, stderr=subprocess.STDOUT)
@@ -682,6 +690,8 @@ def _run_training(module: str) -> None:
     if rc == 0:
         try:
             get_store().reload()
+            from .scoring import reset_scorer
+            reset_scorer()
         except Exception as exc:
             logger.warning("retrain: reload failed: %s", exc)
 
@@ -970,11 +980,12 @@ def _rule_to_payload(doc: dict[str, Any]) -> dict[str, Any]:
 def rules_candidates_list(
     status: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
+    auto_approved: bool | None = Query(default=None),
 ) -> dict[str, Any]:
     if status and status not in RuleStatus.ALL:
         raise HTTPException(status_code=400, detail=f"unknown status {status!r}")
     try:
-        rows = list_rules(status=status, limit=limit)
+        rows = list_rules(status=status, limit=limit, auto_approved=auto_approved)
     except PyMongoError as exc:
         raise HTTPException(status_code=503, detail="storage unavailable") from exc
     return {
@@ -982,6 +993,16 @@ def rules_candidates_list(
         "total": len(rows),
         "statuses": RuleStatus.ALL,
     }
+
+
+@router.get("/rules/stats", tags=["rules"], summary="Track-record stats for the AI rule-drafting pipeline")
+def rules_stats(window_days: int = Query(default=30, ge=1, le=365)) -> dict[str, Any]:
+    from .rulegen.stats import compute_rule_stats
+
+    try:
+        return compute_rule_stats(window_days)
+    except PyMongoError as exc:
+        raise HTTPException(status_code=503, detail="storage unavailable") from exc
 
 
 @router.get("/rules/candidates/{rule_id}")
@@ -1156,6 +1177,23 @@ def rules_candidates_expire(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     sync = remove_expired()
     return {"rule": _rule_to_payload(get_rule(rule_id) or doc), "sync": sync}
+
+
+@router.post(
+    "/rules/candidates/{rule_id}/revert",
+    tags=["rules"],
+    summary="Revert an auto-approved rule back to pending. Removes from disk + reloads Coraza.",
+    dependencies=[Depends(require_role(*Role.RULE_OPERATORS))],
+)
+def rules_candidates_revert(rule_id: int, request: Request) -> dict[str, Any]:
+    actor = _request_actor(request)
+    try:
+        result = undo_auto_approve(rule_id, actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return result
 
 
 class EditPayload(BaseModel):

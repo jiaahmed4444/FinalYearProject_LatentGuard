@@ -255,6 +255,7 @@ def get_rule(rule_id: int) -> dict[str, Any] | None:
 def list_rules(
     status: str | Iterable[str] | None = None,
     limit: int = 200,
+    auto_approved: bool | None = None,
 ) -> list[dict[str, Any]]:
     _maybe_init()
     query: dict[str, Any] = {}
@@ -263,6 +264,8 @@ def list_rules(
             query["status"] = status
         else:
             query["status"] = {"$in": list(status)}
+    if auto_approved is not None:
+        query["auto_approved"] = auto_approved
     # Worst-first within each status group. Sorting newest-first buried the
     # CRITICAL candidates under a run's worth of MEDIUM ones, so the rules
     # most needing an operator's judgement were the least visible. Ties break

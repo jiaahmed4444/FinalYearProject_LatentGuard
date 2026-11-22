@@ -19,11 +19,12 @@ import sys
 from datetime import datetime, timezone
 
 from ..db import rules_collection
-from .store import mark_auto_approved, upsert_candidate
+from .store import list_rules, mark_auto_approved, upsert_candidate
 
 TEST_FINGERPRINT_NEW = "test-fp-explain-sample-new"
 TEST_FINGERPRINT_DUP = "test-fp-explain-sample-dup"
 TEST_MARK_RULE_ID = 9_900_101
+TEST_FILTER_RULE_IDS = [9_900_102, 9_900_103]
 
 
 def _cleanup():
@@ -31,6 +32,7 @@ def _cleanup():
         {"fingerprint": {"$in": [TEST_FINGERPRINT_NEW, TEST_FINGERPRINT_DUP]}}
     )
     rules_collection().delete_many({"rule_id": TEST_MARK_RULE_ID})
+    rules_collection().delete_many({"rule_id": {"$in": TEST_FILTER_RULE_IDS}})
 
 
 def test_upsert_candidate_stores_explanation_and_sample():
@@ -115,6 +117,59 @@ def test_mark_auto_approved_sets_flag():
         doc = rules_collection().find_one({"rule_id": TEST_MARK_RULE_ID})
         assert doc["auto_approved"] is True, doc
         print("PASS mark_auto_approved sets the flag")
+    finally:
+        _cleanup()
+
+
+def test_list_rules_filters_by_auto_approved():
+    """list_rules(auto_approved=True/False) narrows the query; omitting the
+    kwarg (default None) must keep returning both, i.e. the new filter is
+    additive and does not change existing callers' behaviour."""
+    _cleanup()
+    try:
+        now = datetime.now(timezone.utc)
+
+        def _seed(rule_id: int, auto_approved: bool) -> None:
+            rules_collection().insert_one({
+                "rule_id": rule_id,
+                "fingerprint": f"test-fp-filter-{rule_id}",
+                "rule_text": f"SecRule ARGS \"@contains test\" \"id:{rule_id},deny\"",
+                "message": "test rule",
+                "tags": ["test"],
+                "pattern": {},
+                "provider": "stub",
+                "source": "manual",
+                "status": "pending",
+                "notes": "",
+                "scoring": {},
+                "explanation": None,
+                "sample": None,
+                "auto_approved": auto_approved,
+                "created_at": now,
+                "updated_at": now,
+                "approved_at": None,
+                "approved_by": None,
+                "promoted_at": None,
+                "edit_history": [],
+            })
+
+        _seed(TEST_FILTER_RULE_IDS[0], True)
+        _seed(TEST_FILTER_RULE_IDS[1], False)
+
+        only_auto = list_rules(status="pending", auto_approved=True, limit=1000)
+        only_auto_ids = {r["rule_id"] for r in only_auto}
+        assert TEST_FILTER_RULE_IDS[0] in only_auto_ids, only_auto_ids
+        assert TEST_FILTER_RULE_IDS[1] not in only_auto_ids, only_auto_ids
+
+        only_manual = list_rules(status="pending", auto_approved=False, limit=1000)
+        only_manual_ids = {r["rule_id"] for r in only_manual}
+        assert TEST_FILTER_RULE_IDS[1] in only_manual_ids, only_manual_ids
+        assert TEST_FILTER_RULE_IDS[0] not in only_manual_ids, only_manual_ids
+
+        both = list_rules(status="pending", limit=1000)
+        both_ids = {r["rule_id"] for r in both}
+        assert TEST_FILTER_RULE_IDS[0] in both_ids and TEST_FILTER_RULE_IDS[1] in both_ids, both_ids
+        print("PASS list_rules(auto_approved=...) filters, and omitting it returns both")
     finally:
         _cleanup()
 
