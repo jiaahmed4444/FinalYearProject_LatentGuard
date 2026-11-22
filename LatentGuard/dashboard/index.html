@@ -616,6 +616,19 @@
                 </div>
             </div>
 
+            <div class="card accuracy-card" id="rules-stats-card">
+                <div class="card-header">
+                    <h2>AI rule-drafting track record</h2>
+                    <span class="card-sub">Drafting + approval outcomes, auto-approve gate, and downstream impact (M9/M10, last 30 days)</span>
+                </div>
+                <div class="accuracy-grid">
+                    <div class="kv accuracy-metric"><dt>Drafted (by provider)</dt><dd id="rule-stat-drafted">-</dd></div>
+                    <div class="kv accuracy-metric"><dt>Approval rate</dt><dd id="rule-stat-approval">-</dd></div>
+                    <div class="kv accuracy-metric"><dt>Auto-approved</dt><dd id="rule-stat-auto-approved">-</dd></div>
+                    <div class="kv accuracy-metric"><dt>Blocked by AI rules</dt><dd id="rule-stat-blocked">-</dd></div>
+                </div>
+            </div>
+
             <div class="card table-card">
                 <div class="card-header">
                     <h2>Candidate rules</h2>
@@ -626,6 +639,7 @@
                     <button class="chip" data-rule-status="pending">Pending</button>
                     <button class="chip" data-rule-status="approved">Approved</button>
                     <button class="chip" data-rule-status="live">Live</button>
+                    <button class="chip" data-rule-status="live" data-auto-only="1">Auto-approved</button>
                     <button class="chip" data-rule-status="rejected">Rejected</button>
                     <button class="chip" data-rule-status="expired">Expired</button>
                     <button class="btn btn-sm" id="rules-reject-dupes" type="button" data-role-required="rule-op" hidden

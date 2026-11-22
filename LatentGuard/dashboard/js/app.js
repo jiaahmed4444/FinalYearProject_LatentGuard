@@ -655,7 +655,7 @@ function buildCurl(r) {
 // ---------------------------- M8/M9/M10 rules tab -------------------------
 // `selected` holds rule_ids ticked for a bulk action. Kept across a refresh
 // so a background poll does not silently drop an operator's selection.
-const rulesState = { status: "", lastRows: [], selected: new Set() };
+const rulesState = { status: "", autoOnly: false, lastRows: [], selected: new Set() };
 
 /* FR5.1 mining status ------------------------------------------------------
    Reads the last miner run from the server rather than remembering it in the
@@ -739,7 +739,10 @@ function renderSeverity(scoring) {
 }
 
 async function refreshRules() {
-    const qs = rulesState.status ? `?status=${encodeURIComponent(rulesState.status)}` : "";
+    const params = [];
+    if (rulesState.status) params.push(`status=${encodeURIComponent(rulesState.status)}`);
+    if (rulesState.autoOnly) params.push("auto_approved=true");
+    const qs = params.length ? `?${params.join("&")}` : "";
     const data = await fetchJSON(`/api/rules/candidates${qs}`);
     if (!data) return;
     const rows = data.rows || [];
@@ -788,6 +791,36 @@ async function refreshRules() {
     const visible = new Set(rows.filter(r => r.status === "pending").map(r => r.rule_id));
     [...rulesState.selected].forEach(id => { if (!visible.has(id)) rulesState.selected.delete(id); });
     syncBulkBar();
+}
+
+// M9/M10 track-record strip: drafting + approval outcomes for the AI
+// rule-drafting pipeline. Follows refreshThreatIntel()'s fetch /
+// null-check / update-a-handful-of-els shape.
+async function refreshRuleStats() {
+    const s = await fetchJSON("/api/rules/stats?window_days=30");
+    if (!s) return;
+    const $ = (id) => document.getElementById(id);
+
+    const drafted = s.drafted_by_provider || {};
+    const draftedTotal = Object.values(drafted).reduce((a, b) => a + b, 0);
+    const draftedBreakdown = Object.entries(drafted).map(([p, n]) => `${p} ${n}`).join(", ");
+    if ($("rule-stat-drafted")) {
+        $("rule-stat-drafted").textContent = draftedBreakdown ? `${draftedTotal} (${draftedBreakdown})` : "0";
+    }
+
+    const rates = Object.entries(s.approval_rate_by_provider || {});
+    if ($("rule-stat-approval")) {
+        if (rates.length === 0) {
+            $("rule-stat-approval").textContent = "- (no decided rules yet)";
+        } else {
+            const avg = rates.reduce((sum, [, r]) => sum + r, 0) / rates.length;
+            const breakdown = rates.map(([p, r]) => `${p} ${(r * 100).toFixed(0)}%`).join(", ");
+            $("rule-stat-approval").textContent = `${(avg * 100).toFixed(0)}% (${breakdown})`;
+        }
+    }
+
+    if ($("rule-stat-auto-approved")) $("rule-stat-auto-approved").textContent = fmt(s.auto_approved_count ?? 0);
+    if ($("rule-stat-blocked")) $("rule-stat-blocked").textContent = fmt(s.requests_blocked_by_ai_rules ?? 0);
 }
 
 /* FR5.7 bulk selection ----------------------------------------------------- */
@@ -859,6 +892,9 @@ function renderRuleActions(r) {
         buttons.push(`<button class="btn btn-sm btn-danger" data-rule-act="reject" data-rule-id="${r.rule_id}">Reject</button>`);
     } else if (r.status === "approved" || r.status === "live") {
         buttons.push(`<button class="btn btn-sm btn-danger" data-rule-act="expire" data-rule-id="${r.rule_id}">Expire</button>`);
+        if (r.status === "live" && r.auto_approved) {
+            buttons.push(`<button class="btn btn-sm" data-rule-act="revert" data-rule-id="${r.rule_id}">Undo auto-approve</button>`);
+        }
     } else if (r.status === "rejected" || r.status === "expired") {
         buttons.push(`<button class="btn btn-sm" data-rule-act="delete" data-rule-id="${r.rule_id}">Delete</button>`);
     }
@@ -951,6 +987,7 @@ if (rulesFilters) {
         const chip = e.target.closest("[data-rule-status]");
         if (!chip) return;
         rulesState.status = chip.dataset.ruleStatus;
+        rulesState.autoOnly = chip.dataset.autoOnly === "1";
         rulesFilters.querySelectorAll(".chip").forEach(c =>
             c.classList.toggle("chip--active", c === chip));
         refreshRules();
@@ -1113,6 +1150,10 @@ async function openRuleModal(rid) {
     const redundantNote = r.redundant_with
         ? `<div class="modal-note modal-note--warn">Rule <code>${r.redundant_with}</code> already covers everything this one matches, and is broader. Approving both adds work without adding protection.</div>`
         : "";
+    const sample = r.sample;
+    const sampleChip = sample
+        ? `<div class="item-chip">${escapeHtml(sample.method || "?")} ${escapeHtml(sample.path || "")}${sample.query ? "?" + escapeHtml(sample.query) : ""}</div>`
+        : "";
     ruleModal.body.innerHTML = `
         <div class="modal-section">
             <label>Verdict aid</label>
@@ -1122,6 +1163,11 @@ async function openRuleModal(rid) {
             </div>
             <div class="muted">${escapeHtml(scoredWhen)}</div>
             ${redundantNote}
+        </div>
+        <div class="modal-section">
+            <label>Why flagged</label>
+            <div>${escapeHtml(r.explanation || "Drafted via template - no LLM reasoning available")}</div>
+            ${sampleChip}
         </div>
         <div class="modal-section">
             <label>Message</label>
@@ -1691,7 +1737,7 @@ async function refreshDrift() {
 async function tick() {
     const calls = [
         refreshHealth(), refreshSafeMode(), refreshMetrics(), refreshTraffic(),
-        refreshLogs(), refreshRules(), refreshMiningStatus(),
+        refreshLogs(), refreshRules(), refreshRuleStats(), refreshMiningStatus(),
         refreshModels(), refreshDecisions(), refreshThreatIntel(), refreshDrift(),
         refreshBruteForce(), refreshAeLoss(), refreshAccuracy(), refreshSiem(),
         refreshPromotion(), refreshAlerts(),
