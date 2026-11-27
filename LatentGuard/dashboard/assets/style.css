@@ -2513,3 +2513,212 @@ tr:hover .method-tag {
     .alert-row { grid-template-columns: 3px 1fr; }
     .alert-row .a-right { grid-column: 2; align-items: flex-start; }
 }
+
+/* ---------------------------------------------------------------------
+   Rules Queue v2: card-list layout (replaces the plain <table>).
+   Reuses existing tokens/classes (status-pill, sev-pill, item-chip,
+   tag-chip, measure-*) for anything already styled elsewhere; this
+   section only adds what's new: the stats strip, the tab bar, and the
+   per-rule card itself.
+------------------------------------------------------------------------ */
+
+.lg-strip { display: flex; gap: var(--gap); margin-bottom: var(--gap); flex-wrap: wrap; }
+.lg-stat {
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 18px; flex: 1 1 200px; box-shadow: var(--shadow-sm);
+}
+.lg-stat-k { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint); margin-bottom: 6px; }
+.lg-stat-v { font-size: 24px; font-weight: 700; font-variant-numeric: var(--tnum); color: var(--text); }
+.lg-stat-v--ok   { color: var(--success); }
+.lg-stat-v--warn { color: var(--warning); }
+.lg-stat-v--info { color: var(--info); }
+.lg-stat-sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; min-height: 1em; }
+
+.lg-card { padding-bottom: 4px; }
+
+.lg-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 0 20px 16px; }
+.lg-tab {
+    font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 20px;
+    background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border);
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+}
+.lg-tab:hover { color: var(--text); border-color: var(--border-strong); }
+.lg-tab--active { background: var(--primary); color: #fff; border-color: var(--primary); }
+.lg-tab-count {
+    font-size: 11px; font-weight: 700; background: rgba(255,255,255,.14);
+    border-radius: 10px; padding: 1px 7px; font-variant-numeric: var(--tnum);
+}
+.lg-tab--active .lg-tab-count { background: rgba(255,255,255,.28); }
+
+#rules-list { display: flex; flex-direction: column; }
+.lg-row {
+    display: flex; gap: var(--gap); padding: 16px 20px; border-top: 1px solid var(--border);
+    align-items: flex-start;
+}
+.lg-row:first-child { border-top: none; }
+.lg-row-main { flex: 1; min-width: 0; }
+.lg-row-top { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.lg-row-id { font-size: 11px; color: var(--text-faint); font-family: var(--font-mono); }
+.lg-row-msg { font-size: 14px; font-weight: 600; margin-bottom: 6px; color: var(--text); }
+.lg-row-why { font-size: 12.5px; color: var(--text-muted); line-height: 1.5; margin-bottom: 8px; }
+.lg-row-why b { color: var(--text-soft); }
+.lg-row-measure { margin: 2px 0 8px; max-width: 320px; }
+.lg-sample {
+    background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    padding: 7px 10px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-soft);
+    margin-bottom: 8px; display: inline-block;
+}
+.lg-sample .tag { color: var(--text-faint); }
+.lg-score-table { border-collapse: collapse; font-size: 11.5px; margin: 0 20px 14px; width: calc(100% - 40px);
+    border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.lg-score-table th, .lg-score-table td { padding: 7px 12px; text-align: left; border-bottom: 1px solid var(--border); color: var(--text-soft); }
+.lg-score-table thead th { color: var(--text-faint); font-weight: 600; letter-spacing: .02em; text-transform: uppercase; font-size: 10px;
+    background: var(--bg); }
+.lg-score-table td:first-child, .lg-score-table th:first-child { font-family: var(--font-mono); }
+.lg-score-table tbody tr { transition: background .15s ease; animation: lg-row-in .25s ease both; }
+.lg-score-table tbody tr:hover { background: var(--bg); }
+.lg-score-table tbody tr:last-child td { border-bottom: none; }
+.lg-score-row--blocked { position: relative; }
+.lg-score-row--blocked::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--danger); }
+@keyframes lg-row-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+
+.lg-bar-wrap { display: flex; align-items: center; gap: 8px; min-width: 110px; }
+.lg-bar-track { width: 64px; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; flex-shrink: 0; }
+.lg-bar-track .lg-bar { height: 100%; border-radius: 999px; min-width: 2px;
+    transition: width .5s cubic-bezier(.22,1,.36,1); box-shadow: 0 0 6px -1px currentColor; }
+.lg-bar--cool { background: var(--success); color: var(--success); }
+.lg-bar--warm { background: var(--warning); color: var(--warning); }
+.lg-bar--hot  { background: var(--danger); color: var(--danger); }
+.lg-bar-val { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-faint); min-width: 34px; }
+.lg-badge--sm { padding: 2px 8px; font-size: 10px; }
+.lg-row-meta { display: flex; gap: 16px; font-size: 11.5px; color: var(--text-faint); flex-wrap: wrap; }
+.lg-row-meta b { color: var(--text-soft); }
+.lg-row-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 110px; }
+.lg-row-actions .btn { width: 100%; }
+
+.lg-badge {
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
+    padding: 3px 9px; border-radius: 20px; white-space: nowrap; border: 1px solid transparent;
+}
+.lg-badge--review { background: rgba(245,158,11,.15); color: var(--warning); border-color: rgba(245,158,11,.3); }
+.lg-badge--auto    { background: rgba(16,185,129,.15); color: var(--success); border-color: rgba(16,185,129,.3); }
+.lg-badge--live    { background: rgba(59,130,246,.15); color: var(--primary-hi); border-color: rgba(59,130,246,.3); }
+.lg-badge--rejected{ background: rgba(139,145,160,.15); color: var(--text-faint); border-color: var(--border); }
+.lg-badge--llm  { background: rgba(139,92,246,.15); color: var(--violet); border-color: rgba(139,92,246,.3); }
+.lg-badge--stub { background: rgba(139,145,160,.15); color: var(--text-faint); border-color: var(--border); }
+
+/* ============================================================
+   GLASS THEME OVERRIDE -- visual reskin only (2026-11-25)
+   Everything below here is an override: no rule above this point
+   was touched, and nothing here changes structure, only colors,
+   surfaces and a desktop-only persistent sidebar (still the exact
+   same markup -- the sidebar is `position: fixed`, so parking it on
+   the left instead of sliding in from the right is pure CSS).
+   On narrow screens (< 960px) the original hamburger-drawer sidebar
+   behaviour is left completely alone.
+   ============================================================ */
+:root {
+    --bg:           #EEF2FA;
+    --surface-1:    rgba(255,255,255,0.55);
+    --surface-2:    rgba(255,255,255,0.68);
+    --surface-3:    rgba(255,255,255,0.8);
+    --surface-hi:   rgba(255,255,255,0.92);
+
+    --border:        rgba(30,41,59,0.08);
+    --border-strong: rgba(30,41,59,0.16);
+
+    --text:        #1B2235;
+    --text-soft:   #333B4F;
+    --text-muted:  #5B6475;
+    --text-faint:  #848EA0;
+
+    --shadow-sm: 0 1px 2px rgba(30,41,59,0.05);
+    --shadow:    0 8px 24px -8px rgba(30,41,59,0.12), 0 0 0 1px rgba(255,255,255,0.5) inset;
+    --shadow-lg: 0 20px 48px -12px rgba(30,41,59,0.18), 0 0 0 1px rgba(255,255,255,0.6) inset;
+    --shadow-glow: 0 0 0 3px rgba(59,130,246,0.18);
+}
+
+body {
+    background:
+        radial-gradient(circle at 8% 0%,   rgba(203,221,255,0.9) 0%, transparent 45%),
+        radial-gradient(circle at 92% 8%,  rgba(221,201,250,0.75) 0%, transparent 45%),
+        radial-gradient(circle at 12% 100%, rgba(197,247,226,0.7) 0%, transparent 45%),
+        radial-gradient(circle at 95% 95%, rgba(255,222,226,0.5) 0%, transparent 40%),
+        #F3F5FB fixed;
+}
+
+::selection { background: rgba(59,130,246,0.25); color: var(--text); }
+
+/* ---------- glass surfaces ---------- */
+.topbar {
+    background: rgba(255,255,255,0.55);
+    border-bottom: 1px solid rgba(30,41,59,0.06);
+    box-shadow: 0 2px 20px rgba(30,41,59,0.05);
+    backdrop-filter: saturate(160%) blur(20px);
+    -webkit-backdrop-filter: saturate(160%) blur(20px);
+}
+.brand-tag { background: rgba(30,41,59,0.05); color: var(--text-muted); }
+
+.card, .kpi, .incident, .lg-card {
+    background: var(--surface-2);
+    border: 1px solid rgba(255,255,255,0.7);
+    box-shadow: var(--shadow);
+    backdrop-filter: saturate(160%) blur(16px);
+    -webkit-backdrop-filter: saturate(160%) blur(16px);
+}
+.card:hover, .kpi:hover {
+    border-color: rgba(255,255,255,0.9);
+    box-shadow: var(--shadow-lg);
+}
+
+.pill--neutral { background: rgba(30,41,59,0.05); }
+.hamburger-btn {
+    background: rgba(255,255,255,0.6);
+    border-color: rgba(30,41,59,0.1);
+}
+
+/* ---------- persistent glass sidebar (desktop only) ---------- */
+@media (min-width: 960px) {
+    .hamburger-btn, .sidebar-overlay { display: none !important; }
+
+    .sidebar {
+        position: fixed;
+        top: 69px;
+        left: 20px;
+        right: auto;
+        width: 230px;
+        height: calc(100vh - 89px);
+        background: rgba(255,255,255,0.55);
+        border: 1px solid rgba(255,255,255,0.7);
+        border-left: 1px solid rgba(255,255,255,0.7);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow);
+        backdrop-filter: saturate(160%) blur(20px);
+        -webkit-backdrop-filter: saturate(160%) blur(20px);
+    }
+    .sidebar::before { display: none; }
+    .sidebar-nav { padding: 16px 10px; }
+    .sidebar.open .sidebar-link { animation: none; opacity: 1; }
+
+    .sidebar-link { color: var(--text-muted); font-size: 14.5px; padding: 12px 14px; }
+    .sidebar-link:hover { color: var(--text); transform: none; background: rgba(30,41,59,0.04); }
+    .sidebar-link:hover::before { display: none; }
+    .sidebar-link.active {
+        color: var(--primary);
+        background: rgba(59,130,246,0.12);
+        border: 1px solid rgba(59,130,246,0.18);
+        animation: none;
+        box-shadow: none;
+    }
+    .sidebar-link.active::after { display: none; }
+
+    .main { margin-left: 270px; max-width: 1180px; }
+}
+
+/* ---------- KPI accent bars read better on glass ---------- */
+.kpi::before { opacity: 0.6; height: 3px; }
+
+/* ---------- score table / badges already theme via tokens; just
+   soften the row hover + track colors for the light surface ---------- */
+.lg-score-table tbody tr:hover { background: rgba(30,41,59,0.03); }
+.lg-bar-track { background: rgba(30,41,59,0.08); }

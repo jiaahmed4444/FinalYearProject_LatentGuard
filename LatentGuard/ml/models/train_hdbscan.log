@@ -1,9 +1,9 @@
-[hdbscan] loading benign split (max=None) ...
+[hdbscan] loading benign split (max=3000) ...
 [hdbscan] loading Mongo augment (UA=LatentGuard-Crawler/1.0) ...
-[hdbscan] augment: +1458 rows from audit log
-2026-09-21 03:43:46.593668: I tensorflow/core/util/port.cc:113] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
-2026-09-21 03:43:46.667904: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+[hdbscan] augment: +7736 rows from audit log
+2026-11-19 09:04:37.763429: I tensorflow/core/util/port.cc:113] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-11-19 09:04:37.854946: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
 To enable the following instructions: AVX2 AVX_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
-[hdbscan] bottleneck shape (37458, 4)
-[hdbscan] clusters=129, noise=338/37458, fit=1.36s
+[hdbscan] bottleneck shape (10736, 6)
+[hdbscan] clusters=197, noise=380/10736, fit=0.48s
 [hdbscan] saved hdbscan.pkl + metadata.

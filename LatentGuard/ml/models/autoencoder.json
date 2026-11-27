@@ -1,7 +1,7 @@
 {
-  "version": "ae-20260921-062918",
-  "trained_at": "2026-09-21T06:29:18.903206+00:00",
-  "samples": 40858,
+  "version": "ae-20261119-083815",
+  "trained_at": "2026-11-19T08:38:15.951158+00:00",
+  "samples": 11592,
   "feature_names": [
     "length",
     "entropy",
@@ -15,12 +15,12 @@
     "ngram4_entropy",
     "ngram4_unique_ratio"
   ],
-  "bottleneck": 4,
-  "threshold": 0.011002514855936202,
-  "threshold_percentile": 99.0,
-  "recon_error_p50": 0.000282594672171399,
-  "recon_error_p95": 0.00227873376570642,
-  "recon_error_p99": 0.011002514855936202,
-  "epochs_run": 49,
+  "bottleneck": 6,
+  "threshold": 0.010709572583436966,
+  "threshold_percentile": 99.5,
+  "recon_error_p50": 0.0005727111711166799,
+  "recon_error_p95": 0.0038360953214578108,
+  "recon_error_p99": 0.01062014303170146,
+  "epochs_run": 41,
   "augmented_with_mongo": true
 }

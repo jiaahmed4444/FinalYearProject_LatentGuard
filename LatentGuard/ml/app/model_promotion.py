@@ -44,6 +44,17 @@ logger = logging.getLogger("latentguard.ml.model_promotion")
 ML_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = ML_DIR / "models"
 
+# gotcha #20 (docs/gotchas.md): CSIC is tens of thousands of rows, all
+# /tienda1/...-style long paths. Loaded uncapped, it drowns the much
+# smaller benign-crawler sample and the scaler's fitted min/max never see
+# real short paths (e.g. "/"), so MinMaxScaler extrapolates unboundedly on
+# them at inference and the AE blocks ordinary browser traffic. Every
+# trainer invocation -- manual button or auto-retrain-on-drift -- MUST
+# cap CSIC to roughly the crawler's size, not just the manual CLI example
+# in the trainer's own docstring.
+TRAIN_MAX_SAMPLES = 3000
+AE_THRESHOLD_PCT = 99.5
+
 LIVE_PATHS = {
     "model": MODELS_DIR / "autoencoder.keras",
     "scaler": MODELS_DIR / "autoencoder_scaler.pkl",
@@ -135,7 +146,11 @@ def _run_training_blocking(candidate_id: str) -> None:
     stats on success, failed-status + log path on failure.
     """
     log_path = MODELS_DIR / "autoencoder.candidate.log"
-    cmd = [sys.executable, "-m", "training.train_autoencoder", "--candidate"]
+    cmd = [
+        sys.executable, "-m", "training.train_autoencoder", "--candidate",
+        "--max", str(TRAIN_MAX_SAMPLES),
+        "--threshold-pct", str(AE_THRESHOLD_PCT),
+    ]
     if os.environ.get("AUTO_RETRAIN_AUGMENT_MONGO", "true").lower() in ("1", "true", "yes"):
         cmd.append("--augment-mongo")
     logger.info("model_promotion: launching %s", " ".join(cmd))
@@ -196,8 +211,10 @@ def recluster() -> int:
     log_path = MODELS_DIR / "train_hdbscan.log"
     logger.info("recluster: refitting HDBSCAN on the current autoencoder")
     with open(log_path, "wb") as fp:
-        rc = subprocess.call([sys.executable, "-m", "training.train_hdbscan"],
-                             cwd=str(ml_dir), stdout=fp, stderr=subprocess.STDOUT)
+        rc = subprocess.call(
+            [sys.executable, "-m", "training.train_hdbscan",
+             "--max", str(TRAIN_MAX_SAMPLES)],
+            cwd=str(ml_dir), stdout=fp, stderr=subprocess.STDOUT)
     logger.info("recluster: exited %d (log: %s)", rc, log_path)
     return rc
 
@@ -230,6 +247,8 @@ def promote(candidate_id: str, actor: str) -> dict[str, Any]:
     try:
         from .models import get_store
         get_store().reload()
+        from .scoring import reset_scorer
+        reset_scorer()
     except Exception as exc:
         logger.warning("model_promotion.promote: reload failed: %s", exc)
     return _serialize(_collection().find_one({"_id": _to_oid(candidate_id)}))

@@ -179,6 +179,21 @@ def get_scorer() -> ReconstructionScorer:
     return _scorer
 
 
+def reset_scorer() -> None:
+    """Drop the cached scorer so the next get_scorer() reloads from disk.
+
+    This module duplicates models._Store's own AE load (originally for M11
+    drift detection) but, unlike _Store, was never wired into the promotion
+    reload path -- after promote(), main.py's /score kept calling the live,
+    reloaded _Store for the actual block/allow decision (correct), but this
+    singleton kept serving the OLD model's metadata into the displayed
+    ml_score object and into drift detection, silently misleading both.
+    Call this wherever _Store.reload() is called.
+    """
+    global _scorer
+    _scorer = None
+
+
 def score_features(features: list[float]) -> dict:
     """Convenience function to score features using the global scorer."""
     return get_scorer().score(features)

@@ -13,7 +13,8 @@ RUN apt-get update \
 COPY pyproject.toml ./
 COPY app ./app
 COPY training ./training
-RUN pip install --upgrade pip && pip install .
+RUN pip install --upgrade pip \
+    && pip install --default-timeout=120 --retries 5 .
 
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

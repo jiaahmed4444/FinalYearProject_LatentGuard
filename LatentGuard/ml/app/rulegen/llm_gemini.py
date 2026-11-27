@@ -109,6 +109,18 @@ def _clean_output(text: str) -> str:
     return text
 
 
+# Line breaks of every flavour Python's str.splitlines() honours, plus the
+# other C0/C1 control characters. Item values are attacker-influenced (a
+# `path:` item is the first segment of a real request path), so a value with
+# embedded newlines would otherwise land in the prompt as extra lines that
+# read like fresh instructions.
+_PROMPT_UNSAFE_RE = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+
+
+def _prompt_safe(item: str) -> str:
+    return _PROMPT_UNSAFE_RE.sub(" ", str(item))
+
+
 def render(items: list[str], rule_id: int) -> tuple[str, str, str | None] | None:
     """Render via Gemini. Returns (rule_text, msg, explanation) on success,
     None on failure -- the orchestrator then falls back to the stub
@@ -120,7 +132,9 @@ def render(items: list[str], rule_id: int) -> tuple[str, str, str | None] | None
     if key is None:
         return None
     url = f"{GEMINI_BASE}/{_model_name()}:generateContent?key={key}"
-    prompt = _PROMPT.format(items=", ".join(items), rule_id=rule_id)
+    prompt = _PROMPT.format(
+        items=", ".join(_prompt_safe(it) for it in items), rule_id=rule_id
+    )
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {

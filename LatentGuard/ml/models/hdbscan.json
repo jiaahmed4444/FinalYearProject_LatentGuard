@@ -1,12 +1,12 @@
 {
-  "version": "hdb-20260921-062951",
-  "trained_at": "2026-09-21T06:29:51.138474+00:00",
-  "samples": 40858,
-  "n_clusters": 171,
-  "n_noise": 338,
-  "noise_ratio": 0.0083,
+  "version": "hdb-20261119-090444",
+  "trained_at": "2026-11-19T09:04:44.348711+00:00",
+  "samples": 10736,
+  "n_clusters": 197,
+  "n_noise": 380,
+  "noise_ratio": 0.0354,
   "min_cluster_size": 10,
   "min_samples": 3,
-  "fit_seconds": 1.46,
+  "fit_seconds": 0.48,
   "augmented_with_mongo": true
 }

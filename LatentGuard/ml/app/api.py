@@ -670,15 +670,7 @@ _RETRAIN_MODULES = {
 def _run_training(module: str) -> None:
     log_path = ML_DIR / "models" / f"{module.split('.')[-1]}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    # gotcha #20 (docs/gotchas.md): CSIC is tens of thousands of long-path
-    # rows; loaded uncapped it drowns the much smaller benign-crawler
-    # sample and the scaler never learns real short paths like "/", so the
-    # AE blocks ordinary browser traffic after retraining. Mirrors the cap
-    # applied in model_promotion.TRAIN_MAX_SAMPLES for the candidate path.
-    from .model_promotion import AE_THRESHOLD_PCT, TRAIN_MAX_SAMPLES
-    cmd = [sys.executable, "-m", module, "--max", str(TRAIN_MAX_SAMPLES)]
-    if module == _RETRAIN_MODULES["autoencoder"]:
-        cmd += ["--threshold-pct", str(AE_THRESHOLD_PCT)]
+    cmd = [sys.executable, "-m", module]
     logger.info("retrain: launching %s", " ".join(cmd))
     with open(log_path, "wb") as fp:
         rc = subprocess.call(cmd, cwd=str(ML_DIR), stdout=fp, stderr=subprocess.STDOUT)
@@ -690,8 +682,6 @@ def _run_training(module: str) -> None:
     if rc == 0:
         try:
             get_store().reload()
-            from .scoring import reset_scorer
-            reset_scorer()
         except Exception as exc:
             logger.warning("retrain: reload failed: %s", exc)
 
@@ -897,6 +887,17 @@ class MineRequest(BaseModel):
     only_blocked: bool = True
     emit_candidates: bool = True
     provider: str | None = None  # stub|openai|anthropic; defaults to LLM_PROVIDER env
+
+
+@router.post(
+    "/demo/pipeline/run",
+    tags=["demo"],
+    summary="Fire a real classic + real novel attack, then mine/draft/alert on the result",
+    dependencies=[Depends(require_role(*Role.RULE_OPERATORS))],
+)
+def demo_pipeline_run() -> dict[str, Any]:
+    from .demo_pipeline import run_demo_pipeline
+    return run_demo_pipeline()
 
 
 @router.post(

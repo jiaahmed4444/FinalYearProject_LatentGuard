@@ -1,0 +1,174 @@
+<style>
+  .lg-page { font-family: "Inter", system-ui, sans-serif; background:#0A0C10; color:#F1F3F7; padding:4px; }
+  .lg-strip { display:flex; gap:14px; margin-bottom:20px; }
+  .lg-stat { background:#11141A; border:1px solid #232732; border-radius:10px; padding:14px 18px; flex:1; box-shadow:0 1px 2px rgba(0,0,0,.4); }
+  .lg-stat .k { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#8B91A0; margin-bottom:6px; }
+  .lg-stat .v { font-size:24px; font-weight:700; tabular-nums:1; }
+  .lg-stat .v.ok { color:#10B981; } .lg-stat .v.warn { color:#F59E0B; } .lg-stat .v.info { color:#06B6D4; }
+  .lg-stat .sub { font-size:12px; color:#B5BAC4; margin-top:4px; }
+
+  .lg-card { background:#11141A; border:1px solid #232732; border-radius:10px; margin-bottom:14px; overflow:hidden; }
+  .lg-card-hd { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid #232732; }
+  .lg-card-hd h3 { margin:0; font-size:14px; }
+
+  .lg-row { display:flex; gap:14px; padding:14px 16px; border-bottom:1px solid #1E222B; align-items:flex-start; }
+  .lg-row:last-child { border-bottom:none; }
+  .lg-badge { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; padding:3px 8px; border-radius:20px; white-space:nowrap; }
+  .lg-badge.auto { background:rgba(16,185,129,.15); color:#10B981; border:1px solid rgba(16,185,129,.3); }
+  .lg-badge.review { background:rgba(245,158,11,.15); color:#F59E0B; border:1px solid rgba(245,158,11,.3); }
+  .lg-badge.llm { background:rgba(139,92,246,.15); color:#A78BFA; border:1px solid rgba(139,92,246,.3); }
+  .lg-badge.stub { background:rgba(139,145,160,.15); color:#8B91A0; border:1px solid rgba(139,145,160,.3); }
+
+  .lg-main { flex:1; min-width:0; }
+  .lg-msg { font-size:14px; font-weight:600; margin-bottom:4px; }
+  .lg-why { font-size:12.5px; color:#B5BAC4; line-height:1.5; margin-bottom:8px; }
+  .lg-why b { color:#D8DCE3; }
+  .lg-meta { display:flex; gap:16px; font-size:11.5px; color:#8B91A0; }
+  .lg-meta span b { color:#D8DCE3; }
+
+  .lg-sample { background:#0A0C10; border:1px solid #232732; border-radius:6px; padding:8px 10px; font-family:"Fira Code",monospace; font-size:11.5px; color:#D8DCE3; margin-top:8px; }
+  .lg-sample .tag { color:#8B91A0; }
+
+  .lg-actions { display:flex; flex-direction:column; gap:6px; align-items:flex-end; min-width:110px; }
+  .lg-btn { font-size:12px; font-weight:600; padding:6px 12px; border-radius:6px; border:1px solid #232732; cursor:default; text-align:center; width:100%; }
+  .lg-btn.approve { background:#10B981; color:#06160F; border:none; }
+  .lg-btn.reject { background:transparent; color:#EF4444; border-color:#EF4444; }
+  .lg-btn.undo { background:transparent; color:#B5BAC4; }
+
+  .lg-chip-row { display:flex; gap:6px; padding:10px 16px; border-bottom:1px solid #232732; }
+  .lg-chip { font-size:12px; padding:5px 12px; border-radius:20px; background:#181B22; color:#B5BAC4; border:1px solid #232732; }
+  .lg-chip.active { background:#3B82F6; color:#fff; border-color:#3B82F6; }
+</style>
+
+<div class="lg-page">
+  <h2 style="margin-top:0">Rules Queue — redesign concept</h2>
+  <p class="subtitle">Same data you already have (mining + Gemini draft text) — just surfaced differently. Nothing here needs new backend data beyond what already exists in Mongo.</p>
+
+  <!-- #3 Track record strip -->
+  <div class="lg-strip">
+    <div class="lg-stat">
+      <div class="k">Drafted by Gemini (30d)</div>
+      <div class="v">42</div>
+      <div class="sub">vs 11 by template</div>
+    </div>
+    <div class="lg-stat">
+      <div class="k">Operator approval rate</div>
+      <div class="v ok">79%</div>
+      <div class="sub">33 approved / 42 drafted</div>
+    </div>
+    <div class="lg-stat">
+      <div class="k">Auto-approved (high conf.)</div>
+      <div class="v info">6</div>
+      <div class="sub">0 overridden since</div>
+    </div>
+    <div class="lg-stat">
+      <div class="k">Requests blocked by AI rules</div>
+      <div class="v warn">1,284</div>
+      <div class="sub">since going live</div>
+    </div>
+  </div>
+
+  <div class="lg-card">
+    <div class="lg-chip-row">
+      <div class="lg-chip active">Needs review (3)</div>
+      <div class="lg-chip">Auto-approved (6)</div>
+      <div class="lg-chip">Live (28)</div>
+      <div class="lg-chip">Rejected (9)</div>
+    </div>
+
+    <!-- Row 1: needs review, LLM drafted, with reasoning + sample -->
+    <div class="lg-row">
+      <div class="lg-main">
+        <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
+          <span class="lg-badge review">Needs review</span>
+          <span class="lg-badge llm">✨ Gemini</span>
+          <span style="font-size:11px; color:#8B91A0;">#2000086 · Critical</span>
+        </div>
+        <div class="lg-msg">High outlier request via GET from 172.18.0.0/24 triggering rule 1999001</div>
+        <div class="lg-why">
+          <b>Why flagged:</b> this exact path + source subnet combo appeared <b>23 times</b> in the last 7 days,
+          every single one already blocked by Coraza's anomaly rule — the AE scored every sample 0.98+.
+          <b>Confidence: 91% sure / 4% risk</b> of catching legitimate traffic.
+        </div>
+        <div class="lg-sample"><span class="tag">sample match →</span> GET /rest/products/search?q=')) OR 1=1-- from 172.18.0.44</div>
+        <div class="lg-meta">
+          <span>Support: <b>23/459</b></span>
+          <span>Tags: <b>attack-sqli, signal-outlier</b></span>
+          <span>Updated: <b>2m ago</b></span>
+        </div>
+      </div>
+      <div class="lg-actions">
+        <div class="lg-btn approve">Approve</div>
+        <div class="lg-btn reject">Reject</div>
+      </div>
+    </div>
+
+    <!-- Row 2: needs review, lower confidence -->
+    <div class="lg-row">
+      <div class="lg-main">
+        <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
+          <span class="lg-badge review">Needs review</span>
+          <span class="lg-badge llm">✨ Gemini</span>
+          <span style="font-size:11px; color:#8B91A0;">#2000087 · Medium</span>
+        </div>
+        <div class="lg-msg">Suspicious activity detected from 172.18.0.0/24 network</div>
+        <div class="lg-why">
+          <b>Why flagged:</b> broader than row above — same subnet, but across multiple endpoints with
+          no single dominant payload shape. <b>Confidence: 58% sure / 19% risk</b> — worth a human look
+          before this one goes live, it could catch a legitimate internal service.
+        </div>
+        <div class="lg-meta">
+          <span>Support: <b>14/459</b></span>
+          <span>Tags: <b>signal-outlier</b></span>
+          <span>Updated: <b>2m ago</b></span>
+        </div>
+      </div>
+      <div class="lg-actions">
+        <div class="lg-btn approve">Approve</div>
+        <div class="lg-btn reject">Reject</div>
+      </div>
+    </div>
+
+    <!-- Row 3: stub (template) drafted, for contrast -->
+    <div class="lg-row">
+      <div class="lg-main">
+        <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
+          <span class="lg-badge review">Needs review</span>
+          <span class="lg-badge stub">Template</span>
+          <span style="font-size:11px; color:#8B91A0;">#2000074 · Low</span>
+        </div>
+        <div class="lg-msg">LG mined: ip/24:172.18.0 AND path:/api AND rule:920220 AND rule:920221 AND rule:932130</div>
+        <div class="lg-why">
+          <b>Why flagged:</b> drafted before an LLM key was configured — raw tag dump, no plain-English
+          explanation available. <b>Confidence: 34% sure / 41% risk.</b>
+        </div>
+        <div class="lg-meta">
+          <span>Support: <b>8/459</b></span>
+          <span>Updated: <b>6d ago</b></span>
+        </div>
+      </div>
+      <div class="lg-actions">
+        <div class="lg-btn approve">Approve</div>
+        <div class="lg-btn reject">Reject</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lg-card">
+    <div class="lg-card-hd"><h3>Auto-approved — high confidence, no human needed</h3></div>
+    <div class="lg-row">
+      <div class="lg-main">
+        <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
+          <span class="lg-badge auto">⚡ Auto-approved</span>
+          <span class="lg-badge llm">✨ Gemini</span>
+          <span style="font-size:11px; color:#8B91A0;">#2000041 · Critical</span>
+        </div>
+        <div class="lg-msg">Classic UNION-based SQLi on /rest/products/search, 97% sure / 1% risk</div>
+        <div class="lg-why">Auto-promoted 3 days ago: matched a known attack signature with near-zero ambiguity. <b>412 requests blocked since, 0 operator overrides.</b></div>
+      </div>
+      <div class="lg-actions">
+        <div class="lg-btn undo">Undo / review</div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -42,7 +42,7 @@ const els = {
         body:     document.getElementById("drawer-body"),
         close:    document.getElementById("drawer-close"),
     },
-    rulesBody:  document.getElementById("rules-tbody"),
+    rulesBody:  document.getElementById("rules-list"),
 
     ae: {
         pill:       document.getElementById("ae-loaded-pill"),
@@ -655,7 +655,20 @@ function buildCurl(r) {
 // ---------------------------- M8/M9/M10 rules tab -------------------------
 // `selected` holds rule_ids ticked for a bulk action. Kept across a refresh
 // so a background poll does not silently drop an operator's selection.
-const rulesState = { status: "", autoOnly: false, lastRows: [], selected: new Set() };
+const rulesState = { bucket: "needs-review", lastRows: [], selected: new Set() };
+
+// Maps a tab's bucket key to the rows that belong in it. "approved" is a
+// near-instantaneous transient state in this codebase (approve_rule()
+// immediately triggers promote_approved()), and "expired" is rare, so both
+// fold into the nearest of the four buckets the mockup actually shows
+// rather than adding two more tabs for states nobody sits in for long.
+const RULE_BUCKETS = {
+    "needs-review": r => r.status === "pending",
+    "auto-approved": r => r.status === "live" && r.auto_approved,
+    "live": r => (r.status === "live" && !r.auto_approved) || r.status === "approved",
+    "rejected": r => r.status === "rejected" || r.status === "expired",
+    "": () => true, // "All"
+};
 
 /* FR5.1 mining status ------------------------------------------------------
    Reads the last miner run from the server rather than remembering it in the
@@ -687,6 +700,7 @@ async function refreshMiningStatus() {
     el("mine-state-when").title =
         never ? "" : formatDateTime(data.finished_at || data.started_at);
     el("mine-state-txns").textContent = never ? "-" : fmt(data.transactions);
+    rulesState.lastScanned = never ? null : data.transactions;
     el("mine-state-patterns").textContent = never ? "-" : fmt(data.patterns_found);
     const made = (data.candidates_new || 0) + (data.candidates_refreshed || 0);
     const candEl = el("mine-state-candidates");
@@ -738,56 +752,88 @@ function renderSeverity(scoring) {
     return `<span class="sev-pill sev-${sev.toLowerCase()}" title="${escapeHtml(title)}">${sev}</span>`;
 }
 
+function renderRuleCard(r) {
+    const items = (r.pattern && r.pattern.items) || [];
+    const supportPct = r.pattern && r.pattern.support != null
+        ? (r.pattern.support * 100).toFixed(2) + "%"
+        : "-";
+    const supportCount = r.pattern && r.pattern.support_count != null ? r.pattern.support_count : "...";
+    const tags = (r.tags || []).join(", ");
+
+    const isAuto = r.status === "live" && r.auto_approved;
+    const bucketBadge = isAuto
+        ? `<span class="lg-badge lg-badge--auto">⚡ Auto-approved</span>`
+        : r.status === "live" || r.status === "approved"
+            ? `<span class="lg-badge lg-badge--live">Live</span>`
+            : r.status === "rejected" || r.status === "expired"
+                ? `<span class="lg-badge lg-badge--rejected">${r.status === "expired" ? "Expired" : "Rejected"}</span>`
+                : `<span class="lg-badge lg-badge--review">Needs review</span>`;
+    const providerBadge = r.provider === "gemini"
+        ? `<span class="lg-badge lg-badge--llm">✨ Gemini</span>`
+        : `<span class="lg-badge lg-badge--stub">Template</span>`;
+
+    const why = r.explanation
+        ? escapeHtml(r.explanation)
+        : "Drafted via template - no LLM reasoning available";
+    const sample = r.sample
+        ? `<div class="lg-sample"><span class="tag">sample match &rarr;</span> ${escapeHtml(r.sample.method || "")} ${escapeHtml(r.sample.path || "")}${r.sample.query ? "?" + escapeHtml(r.sample.query) : ""}</div>`
+        : "";
+    const dupeNote = r.redundant_with
+        ? `<span class="lg-badge lg-badge--rejected" title="Rule ${r.redundant_with} is broader and already covers everything this one matches">dupe of ${r.redundant_with}</span>`
+        : "";
+
+    return `<div class="lg-row" data-rule-id="${r.rule_id}">
+        <div class="lg-row-main">
+            <div class="lg-row-top">
+                ${bucketBadge}
+                ${providerBadge}
+                <span class="lg-row-id">#${r.rule_id} &middot; ${(r.scoring && r.scoring.severity) || "MEDIUM"}</span>
+                ${dupeNote}
+            </div>
+            <div class="lg-row-msg">${escapeHtml(r.message || "")}</div>
+            <div class="lg-row-why"><b>Why flagged:</b> ${why}</div>
+            <div class="lg-row-measure">${renderRuleMeasures(r.scoring)}</div>
+            ${sample}
+            <div class="lg-row-meta">
+                <span>Support: <b>${supportCount}/${rulesState.lastScanned || "..."}</b> (${supportPct})</span>
+                <span>Tags: <b>${tags || "-"}</b></span>
+                <span title="${formatDateTime(r.updated_at)}">Updated: <b>${relativeTime(r.updated_at)}</b></span>
+            </div>
+        </div>
+        <div class="lg-row-actions">${renderRuleActions(r)}</div>
+    </div>`;
+}
+
 async function refreshRules() {
-    const params = [];
-    if (rulesState.status) params.push(`status=${encodeURIComponent(rulesState.status)}`);
-    if (rulesState.autoOnly) params.push("auto_approved=true");
-    const qs = params.length ? `?${params.join("&")}` : "";
-    const data = await fetchJSON(`/api/rules/candidates${qs}`);
+    // Fetch every row once (no status filter) so every tab's count can be
+    // shown live at the same time -- the mockup's tabs all display a
+    // count simultaneously, which a per-click refetch of one status
+    // can't do. Filtering which rows are visible happens client-side.
+    const [data, mining] = await Promise.all([
+        fetchJSON(`/api/rules/candidates?limit=1000`),
+        rulesState.lastScanned == null ? fetchJSON("/api/mining/status") : Promise.resolve(null),
+    ]);
     if (!data) return;
+    if (mining && !mining.never_run) rulesState.lastScanned = mining.transactions;
     const rows = data.rows || [];
     rulesState.lastRows = rows;
-    const counter = document.getElementById("rules-counter");
-    if (counter) counter.textContent = `${rows.length} shown`;
-    if (rows.length === 0) {
-        els.rulesBody.innerHTML = `<tr><td colspan="10" class="empty">No rules match this filter.</td></tr>`;
-        syncBulkBar();
-        return;
-    }
-    const canBulk = LG_AUTH.canManageRules();
-    els.rulesBody.innerHTML = rows.map(r => {
-        const items = (r.pattern && r.pattern.items) || [];
-        const supportPct = r.pattern && r.pattern.support != null
-            ? (r.pattern.support * 100).toFixed(1) + "%"
-            : "-";
-        const tags = (r.tags || []).map(t => `<span class="tag-chip">${escapeHtml(t)}</span>`).join("");
-        // Only pending rules are bulk-selectable: approve/reject are the only
-        // transitions the bulk endpoint accepts, and both start from pending.
-        const selectable = canBulk && r.status === "pending";
-        const checked = rulesState.selected.has(r.rule_id) ? " checked" : "";
-        const checkCell = canBulk
-            ? `<td class="rules-check-col">${selectable
-                ? `<input type="checkbox" class="rule-check" data-rule-id="${r.rule_id}"${checked} aria-label="Select rule ${r.rule_id}">`
-                : ""}</td>`
-            : "";
-        return `<tr data-rule-id="${r.rule_id}">
-            ${checkCell}
-            <td><code>${r.rule_id}</code>${r.redundant_with
-                ? `<span class="dupe-chip" title="Rule ${r.redundant_with} is broader and already covers everything this one matches">dupe of ${r.redundant_with}</span>`
-                : ""}</td>
-            <td><span class="status-pill status-${r.status}">${r.status}</span></td>
-            <td>${renderSeverity(r.scoring)}</td>
-            <td>${renderRuleMeasures(r.scoring)}</td>
-            <td class="items-cell">${items.map(i => `<span class="item-chip">${escapeHtml(i)}</span>`).join("")}</td>
-            <td>${supportPct}</td>
-            <td>${tags || "-"}</td>
-            <td title="${formatDateTime(r.updated_at)}">${relativeTime(r.updated_at)}</td>
-            <td class="actions-cell">${renderRuleActions(r)}</td>
-        </tr>`;
-    }).join("");
 
-    // Drop selections for rules that are no longer on screen (filter changed,
-    // or another operator already actioned them).
+    for (const key of Object.keys(RULE_BUCKETS)) {
+        const countEl = document.getElementById(`rules-count-${key || "all"}`);
+        if (countEl) countEl.textContent = rows.filter(RULE_BUCKETS[key]).length;
+    }
+
+    const visibleRows = rows.filter(RULE_BUCKETS[rulesState.bucket] || RULE_BUCKETS[""]);
+    const counter = document.getElementById("rules-counter");
+    if (counter) counter.textContent = `${visibleRows.length} shown`;
+
+    const list = document.getElementById("rules-list");
+    list.innerHTML = visibleRows.length
+        ? visibleRows.map(renderRuleCard).join("")
+        : `<p class="empty">No rules in this bucket.</p>`;
+
+    // Drop selections for rules that are no longer on screen (bucket
+    // changed, or another operator already actioned them).
     const visible = new Set(rows.filter(r => r.status === "pending").map(r => r.rule_id));
     [...rulesState.selected].forEach(id => { if (!visible.has(id)) rulesState.selected.delete(id); });
     syncBulkBar();
@@ -803,19 +849,23 @@ async function refreshRuleStats() {
 
     const drafted = s.drafted_by_provider || {};
     const draftedTotal = Object.values(drafted).reduce((a, b) => a + b, 0);
-    const draftedBreakdown = Object.entries(drafted).map(([p, n]) => `${p} ${n}`).join(", ");
-    if ($("rule-stat-drafted")) {
-        $("rule-stat-drafted").textContent = draftedBreakdown ? `${draftedTotal} (${draftedBreakdown})` : "0";
+    const nonGemini = draftedTotal - (drafted.gemini || 0);
+    if ($("rule-stat-drafted")) $("rule-stat-drafted").textContent = fmt(draftedTotal);
+    if ($("rule-stat-drafted-sub")) {
+        $("rule-stat-drafted-sub").textContent = nonGemini > 0 ? `vs ${fmt(nonGemini)} by template` : "all by Gemini";
     }
 
     const rates = Object.entries(s.approval_rate_by_provider || {});
     if ($("rule-stat-approval")) {
         if (rates.length === 0) {
-            $("rule-stat-approval").textContent = "- (no decided rules yet)";
+            $("rule-stat-approval").textContent = "-";
+            if ($("rule-stat-approval-sub")) $("rule-stat-approval-sub").textContent = "no decided rules yet";
         } else {
             const avg = rates.reduce((sum, [, r]) => sum + r, 0) / rates.length;
-            const breakdown = rates.map(([p, r]) => `${p} ${(r * 100).toFixed(0)}%`).join(", ");
-            $("rule-stat-approval").textContent = `${(avg * 100).toFixed(0)}% (${breakdown})`;
+            $("rule-stat-approval").textContent = `${(avg * 100).toFixed(0)}%`;
+            if ($("rule-stat-approval-sub")) {
+                $("rule-stat-approval-sub").textContent = rates.map(([p, r]) => `${p} ${(r * 100).toFixed(0)}%`).join(", ");
+            }
         }
     }
 
@@ -980,16 +1030,16 @@ if (bulkClearBtn) bulkClearBtn.addEventListener("click", () => {
     syncBulkBar();
 });
 
-// Status filter chips.
+// Status tabs -- client-side only; refreshRules() already fetched every
+// row, so switching tabs just re-filters/re-renders, no network round-trip.
 const rulesFilters = document.getElementById("rules-filters");
 if (rulesFilters) {
     rulesFilters.addEventListener("click", (e) => {
-        const chip = e.target.closest("[data-rule-status]");
-        if (!chip) return;
-        rulesState.status = chip.dataset.ruleStatus;
-        rulesState.autoOnly = chip.dataset.autoOnly === "1";
-        rulesFilters.querySelectorAll(".chip").forEach(c =>
-            c.classList.toggle("chip--active", c === chip));
+        const tab = e.target.closest("[data-rule-bucket]");
+        if (!tab) return;
+        rulesState.bucket = tab.dataset.ruleBucket;
+        rulesFilters.querySelectorAll(".lg-tab").forEach(c =>
+            c.classList.toggle("lg-tab--active", c === tab));
         refreshRules();
     });
 }
@@ -1032,6 +1082,150 @@ if (mineRunBtn) {
         }
         refreshMiningStatus();
         refreshRules();
+    });
+}
+
+// ------------------------------ Pipeline Demo ------------------------------
+// One button, one backend call (`/api/demo/pipeline/run`) that fires real
+// traffic and runs the real mining/drafting/alerting code server-side; this
+// just renders whatever it actually found as five stage cards.
+
+function _pipelineStageCard(title, bodyHtml) {
+    return `<div class="card lg-card"><div class="card-header"><h2>${escapeHtml(title)}</h2></div>${bodyHtml}</div>`;
+}
+
+function renderPipelineResult(result) {
+    const el = document.getElementById("pipeline-stages");
+    if (!el) return;
+    const errors = result.errors || [];
+    const errBanner = errors.length
+        ? `<div class="lg-row-why" style="padding:0 20px 12px"><b>Notes:</b> ${errors.map(escapeHtml).join(" &middot; ")}</div>`
+        : "";
+
+    const classic = result.classic_attack;
+    const classicBlocked = !!classic && classic.final_action === "block";
+    const classicByRule = classicBlocked && classic.rule_action === "block";
+    const classicBadge = classicBlocked
+        ? (classicByRule ? `<span class="lg-badge lg-badge--rejected">Blocked by rule engine</span>` : `<span class="lg-badge lg-badge--auto">Blocked by AI layer</span>`)
+        : `<span class="lg-badge lg-badge--review">Not blocked</span>`;
+    const classicBody = classic
+        ? `<div class="lg-row"><div class="lg-row-main">
+            <div class="lg-row-top">${classicBadge}<span class="lg-row-id">#${escapeHtml(classic.request_id || "")}</span></div>
+            <div class="lg-row-msg">${escapeHtml(classic.path || "/")}</div>
+            <div class="lg-row-why">${classicByRule
+                ? `AI layer never consulted -- Coraza's own rules matched first (rule_action: ${escapeHtml(classic.rule_action || "")}).`
+                : `final_action: ${escapeHtml(classic.final_action || "")}, rule_action: ${escapeHtml(classic.rule_action || "")}.`}</div>
+           </div></div>`
+        : `<p class="empty">Not available this run.</p>`;
+
+    const novel = result.novel_attacks || [];
+    const summary = result.novel_block_summary || {};
+    const novelBlockedCount = fmt(summary.blocked_by_ml || 0);
+    const novelBlockedAny = (summary.blocked_by_ml || 0) > 0;
+    const novelBadge = novelBlockedAny
+        ? `<span class="lg-badge lg-badge--auto">Blocked by AI layer</span>`
+        : `<span class="lg-badge lg-badge--review">Not blocked</span>`;
+    const scoreBar = (v) => {
+        const pct = Math.max(0, Math.min(1, Number(v) || 0)) * 100;
+        const cls = pct >= 75 ? "lg-bar--hot" : pct >= 40 ? "lg-bar--warm" : "lg-bar--cool";
+        return `<div class="lg-bar-wrap"><div class="lg-bar-track"><div class="lg-bar ${cls}" style="width:${pct.toFixed(0)}%"></div></div><span class="lg-bar-val">${fmt3(v)}</span></div>`;
+    };
+    const actionPill = (action) => {
+        const a = (action || "").toLowerCase();
+        const cls = a === "block" ? "lg-badge--rejected" : a === "allow" ? "lg-badge--auto" : "lg-badge--review";
+        return `<span class="lg-badge ${cls} lg-badge--sm">${escapeHtml(action || "-")}</span>`;
+    };
+    const novelScoreRows = novel.map((r, i) => {
+        const blocked = r.final_action === "block" && r.rule_action === "allow";
+        return `<tr class="${blocked ? "lg-score-row--blocked" : ""}" style="animation-delay:${i * 35}ms">
+            <td>#${escapeHtml(r.request_id || "")}</td>
+            <td>${scoreBar(r.ml_anomaly_score)}</td>
+            <td>${scoreBar(r.ml_outlier_score)}</td>
+            <td>${actionPill(r.ml_action)}</td>
+            <td>${blocked ? `<span class="lg-badge lg-badge--rejected lg-badge--sm">AI-blocked</span>` : actionPill(r.final_action)}</td>
+        </tr>`;
+    }).join("");
+    const firstBlocked = novel.find(r => r.final_action === "block" && r.rule_action === "allow");
+    const reasonsLine = firstBlocked && (firstBlocked.reasons || []).length
+        ? `<div class="lg-row-why">Model reasons (request #${escapeHtml(firstBlocked.request_id || "")}): ${(firstBlocked.reasons || []).map(escapeHtml).join(" &middot; ")}</div>`
+        : "";
+    const novelScoreTable = novel.length
+        ? `<table class="lg-score-table">
+            <thead><tr><th>Request</th><th>AE anomaly score</th><th>HDBSCAN outlier score</th><th>ML action</th><th>Final</th></tr></thead>
+            <tbody>${novelScoreRows}</tbody>
+           </table>${reasonsLine}`
+        : "";
+    const novelBody = novel.length
+        ? `<div class="lg-row"><div class="lg-row-main">
+            <div class="lg-row-top">${novelBadge}</div>
+            <div class="lg-row-msg">${escapeHtml(novel[0].path || "/rest/products/search")}</div>
+            <div class="lg-row-why">Sent ${fmt(summary.sent || novel.length)} times, no keyword matched any Coraza rule (rule_action: allow) -- the AI model caught ${novelBlockedCount} of them as statistically anomalous.</div>
+           </div></div>${novelScoreTable}`
+        : `<p class="empty">Not available this run.</p>`;
+
+    const mining = result.mining || {};
+    const miningBody = (mining.patterns || []).length
+        ? `<div class="lg-row"><div class="lg-row-main">
+            <div class="lg-row-msg">${fmt(mining.transactions || 0)} transactions scanned &rarr; ${fmt((mining.patterns || []).length)} pattern(s) found</div>
+            <div class="lg-row-why">Items: ${((mining.patterns[0] || {}).items || []).map(i => `<span class="item-chip">${escapeHtml(i)}</span>`).join(" ")}</div>
+           </div></div>`
+        : `<p class="empty">Not available this run.</p>`;
+
+    const candidate = result.candidate;
+    const candidateStatusBadge = {
+        pending: `<span class="lg-badge lg-badge--review">Needs review</span>`,
+        live: `<span class="lg-badge lg-badge--rejected">Live</span>`,
+        rejected: `<span class="lg-badge lg-badge--review">Rejected</span>`,
+    }[candidate && candidate.status] || `<span class="lg-badge lg-badge--review">${escapeHtml((candidate && candidate.status) || "unknown")}</span>`;
+    const candidateBody = candidate
+        ? `<div class="lg-row"><div class="lg-row-main">
+            <div class="lg-row-top">${candidateStatusBadge}<span class="lg-row-id">#${candidate.rule_id}</span></div>
+            <div class="lg-row-msg">${escapeHtml(candidate.message || "")}</div>
+            <div class="lg-row-why">Drafted from the pattern above -- <a href="#" data-goto-route="rules">open it in the Rules Queue &rarr;</a></div>
+           </div></div>`
+        : `<p class="empty">Not available this run.</p>`;
+
+    const incident = result.incident;
+    const incidentBody = incident
+        ? `<div class="lg-row"><div class="lg-row-main">
+            <div class="lg-row-top"><span class="lg-badge lg-badge--rejected">${escapeHtml(incident.severity || "")}</span><span class="lg-row-id">${escapeHtml(incident.source_ip || "")}</span></div>
+            <div class="lg-row-msg">${fmt(incident.requests || 0)} requests, ${fmt(incident.blocked || 0)} blocked</div>
+            <div class="lg-row-why">Techniques: ${(incident.techniques || []).map(escapeHtml).join(", ") || "-"} -- <a href="#" data-goto-route="alerts">open it in Alerts &rarr;</a></div>
+           </div></div>`
+        : `<p class="empty">Not available this run.</p>`;
+
+    el.innerHTML = errBanner
+        + _pipelineStageCard("1. Classic attack -- static signature", classicBody)
+        + _pipelineStageCard("2. Novel attack -- caught by AI only", novelBody)
+        + _pipelineStageCard("3. Mined pattern", miningBody)
+        + _pipelineStageCard("4. Drafted rule", candidateBody)
+        + _pipelineStageCard("5. Alert incident", incidentBody);
+
+    el.querySelectorAll("[data-goto-route]").forEach(a => {
+        a.addEventListener("click", (e) => {
+            e.preventDefault();
+            document.querySelector(`.sidebar-link[data-route="${a.dataset.gotoRoute}"]`)?.click();
+        });
+    });
+}
+
+const pipelineRunBtn = document.getElementById("pipeline-run-btn");
+if (pipelineRunBtn) {
+    pipelineRunBtn.addEventListener("click", async () => {
+        const statusEl = document.getElementById("pipeline-run-status");
+        pipelineRunBtn.disabled = true;
+        if (statusEl) statusEl.textContent = "running - firing real traffic, mining, drafting...";
+        try {
+            const result = await fetchJSON("/api/demo/pipeline/run", { method: "POST" });
+            if (!result) {
+                if (statusEl) statusEl.textContent = "failed - see console";
+                return;
+            }
+            if (statusEl) statusEl.textContent = "";
+            renderPipelineResult(result);
+        } finally {
+            pipelineRunBtn.disabled = false;
+        }
     });
 }
 

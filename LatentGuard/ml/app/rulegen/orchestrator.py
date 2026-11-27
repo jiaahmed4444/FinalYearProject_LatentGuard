@@ -119,6 +119,75 @@ def _conditions_for_items(items: list[str]) -> list[tuple[str, str]]:
     return conds
 
 
+def _deployable_items(items: list[str]) -> list[str]:
+    """The subset of `items` that actually become enforceable SecRule
+    conditions in the rendered rule.
+
+    `rule:`, `ae:` and `outlier:` items (and anything else
+    _conditions_for_items() drops) only ever appear as comments in the
+    deployed rule. Defined in terms of _conditions_for_items() itself so the
+    two can never drift apart.
+    """
+    return [it for it in items if _conditions_for_items([it])]
+
+
+# --- Structural validation of LLM rule text for the auto-approve tier -------
+#
+# Only the no-human-in-the-loop path uses this. Manual approval is unchanged:
+# a human reads the rule text there. Matching is deliberately conservative
+# (case-insensitive -- Coraza directive names are case-insensitive -- and
+# anywhere in the text, including inside msg:'...'): a false rejection only
+# sends the rule to the normal review queue, a false acceptance deploys it.
+
+# Directives that switch off, remove, or bypass other rules, or pull in
+# arbitrary config. Word-boundary match anywhere in the text.
+_FORBIDDEN_DIRECTIVE_RE = re.compile(
+    r"\b(SecRuleEngine|SecRuleRemoveById|SecRuleRemoveByTag|SecRuleRemoveByMsg"
+    r"|SecAction|Include)\b",
+    re.IGNORECASE,
+)
+# Any line that starts with a Sec* directive must be exactly `SecRule`
+# (covers SecDefaultAction, SecRuleUpdate*ById, SecMarker, ... -- every
+# directive the denylist above does not name). Also `Include` at line start.
+_LINE_DIRECTIVE_RE = re.compile(r"^\s*(Sec[A-Za-z]*|Include\w*)\b", re.IGNORECASE | re.MULTILINE)
+# Actions that alter engine behaviour or skip other rules from inside a rule.
+_FORBIDDEN_ACTION_RE = re.compile(
+    r"\b(ctl|exec|setenv|setvar|skip|skipAfter)\s*:", re.IGNORECASE
+)
+_NON_BLOCKING_ACTION_RE = re.compile(r"\b(pass|allow)\b", re.IGNORECASE)
+_DENY_RE = re.compile(r"\bdeny\b", re.IGNORECASE)
+_ID_DIRECTIVE_RE = re.compile(r"\bid\s*:\s*'?([^,'\"\s\\]*)", re.IGNORECASE)
+_SECRULE_RE = re.compile(r"\bSecRule\b", re.IGNORECASE)
+
+
+def auto_approve_rule_text_problem(rule_text: str, rule_id: int) -> str | None:
+    """Why `rule_text` may NOT be auto-deployed as rule `rule_id`, or None
+    when it passes every structural check."""
+    text = rule_text or ""
+    if not _SECRULE_RE.search(text):
+        return "no SecRule directive"
+    m = _FORBIDDEN_DIRECTIVE_RE.search(text)
+    if m:
+        return f"forbidden directive {m.group(1)!r}"
+    for m in _LINE_DIRECTIVE_RE.finditer(text):
+        if m.group(1).lower() != "secrule":
+            return f"directive {m.group(1)!r} is not SecRule"
+    m = _FORBIDDEN_ACTION_RE.search(text)
+    if m:
+        return f"forbidden action {m.group(1)!r}"
+    ids = _ID_DIRECTIVE_RE.findall(text)
+    if len(ids) != 1:
+        return f"expected exactly one id directive, found {len(ids)}"
+    if ids[0] != str(rule_id):
+        return f"id {ids[0]!r} does not match allocated rule_id {rule_id}"
+    m = _NON_BLOCKING_ACTION_RE.search(text)
+    if m:
+        return f"non-blocking action {m.group(1)!r}"
+    if not _DENY_RE.search(text):
+        return "no deny action"
+    return None
+
+
 def _stub_render(
     items: list[str], rule_id: int, modsec_severity: str = "WARNING"
 ) -> tuple[str, str]:
@@ -266,12 +335,69 @@ def mark_redundant_rules() -> int:
     return flagged
 
 
+def _auto_approve_denial(
+    items: list[str],
+    rule_text: str,
+    rule_id: int,
+    display_scoring: dict[str, Any],
+    lookback_hours: int | None,
+    settings_mod,
+) -> str | None:
+    """Why this fresh LLM-drafted candidate may NOT skip human review, or
+    None when it clears every auto-approve check.
+
+    The confidence / FP gate is scored on the DEPLOYABLE items only. The
+    displayed Sure/Risk (`display_scoring`, over the full itemset) includes
+    `rule:` items -- "CRS already caught it" -- which makes a pattern look
+    near-perfect by construction, yet the deployed rule never encodes them,
+    so it fires on far more traffic than was scored. The gate has to grade
+    the rule that will actually go live.
+    """
+    problem = auto_approve_rule_text_problem(rule_text, rule_id)
+    if problem:
+        return f"rule text failed structural check: {problem}"
+
+    deployable = _deployable_items(items)
+    if not deployable:
+        return "no deployable items (only rule:/ae:/outlier: signals)"
+
+    if set(deployable) == set(items):
+        gate_scoring = display_scoring
+    else:
+        gate_scoring = score_candidate(
+            requests_collection(),
+            deployable,
+            **({"lookback_hours": lookback_hours} if lookback_hours else {}),
+        )
+
+    # Missing data must never read as eligible: default the confidence side
+    # low and the false-positive side high so an unscored candidate
+    # (confidence is None) always fails below. `or` would also catch a
+    # MEASURED 0.0 -- a perfect, zero-FP candidate -- because 0.0 is falsy in
+    # Python, which is the opposite of what "missing data" should mean. Check
+    # for None explicitly so a genuine 0.0 reads as maximally eligible rather
+    # than as unscored.
+    confidence = gate_scoring.get("confidence")
+    confidence_pct = 0.0 if confidence is None else confidence * 100
+    fp_rate = gate_scoring.get("expected_fp_rate")
+    fp_pct = 100.0 if fp_rate is None else fp_rate * 100
+    min_conf = settings_mod.get("auto_approve_min_confidence_pct")
+    max_fp = settings_mod.get("auto_approve_max_fp_rate_pct")
+    if confidence_pct < min_conf or fp_pct > max_fp:
+        return (
+            f"deployable-items score {confidence_pct:.1f}% sure / {fp_pct:.1f}% risk "
+            f"misses thresholds (>= {min_conf}% sure, <= {max_fp}% risk)"
+        )
+    return None
+
+
 def generate_candidates(
     patterns: list[dict[str, Any]],
     *,
     provider: str | None = None,
     max_to_emit: int | None = None,
     lookback_hours: int | None = None,
+    allow_auto_approve: bool = True,
 ) -> dict[str, Any]:
     """Take mining patterns, emit candidate rules into rules_queue.
 
@@ -292,6 +418,7 @@ def generate_candidates(
     refreshed: list[int] = []
     skipped: list[dict[str, Any]] = []
     auto_approved: list[int] = []
+    auto_approve_denied: list[dict[str, Any]] = []
     auto_approved_this_run = 0
 
     if max_to_emit is None:
@@ -353,15 +480,17 @@ def generate_candidates(
             continue
 
         real_id = int(doc.get("rule_id", placeholder_id))
+        # The text that will actually be stored -- and, if promoted, deployed.
+        final_rule_text = rule_text
         if was_inserted and real_id != placeholder_id:
             # Patch the rule text so the id directive matches the allocated id.
-            patched = rule_text.replace(
+            final_rule_text = rule_text.replace(
                 f"id:{placeholder_id}", f"id:{real_id}", 1
             )
             from ..db import rules_collection
             rules_collection().update_one(
                 {"rule_id": real_id},
-                {"$set": {"rule_text": patched}},
+                {"$set": {"rule_text": final_rule_text}},
             )
 
         if was_inserted:
@@ -373,29 +502,26 @@ def generate_candidates(
             # back. The stub renderer never qualifies regardless of how the
             # numbers land, since it has no LLM commentary to show for it.
             if (
-                settings.get("auto_approve_enabled")
+                allow_auto_approve
+                and settings.get("auto_approve_enabled")
                 and provider_used != "stub"
                 and auto_approved_this_run < settings.get("auto_approve_max_per_run")
             ):
-                # Missing data must never read as eligible: default the
-                # confidence side low and the false-positive side high so an
-                # unscored candidate (confidence is None) always fails below.
-                # `or` would also catch a MEASURED 0.0 -- a perfect, zero-FP
-                # candidate -- because 0.0 is falsy in Python, which is the
-                # opposite of what "missing data" should mean. Check for
-                # None explicitly so a genuine 0.0 reads as maximally
-                # eligible rather than as unscored.
-                confidence_pct = (scoring.get("confidence") or 0) * 100
-                fp_rate = scoring.get("expected_fp_rate")
-                fp_pct = 100.0 if fp_rate is None else fp_rate * 100
-                if (
-                    confidence_pct >= settings.get("auto_approve_min_confidence_pct")
-                    and fp_pct <= settings.get("auto_approve_max_fp_rate_pct")
-                ):
+                denied = _auto_approve_denial(
+                    items, final_rule_text, real_id, scoring, lookback_hours, settings
+                )
+                if denied is None:
                     approve_rule(real_id, actor="system (auto-approve)")
                     mark_auto_approved(real_id)
                     auto_approved.append(real_id)
                     auto_approved_this_run += 1
+                else:
+                    # Stays a normal pending row for human review; only the
+                    # no-human shortcut is refused.
+                    logger.info(
+                        "orchestrator: rule %d not auto-approved: %s", real_id, denied
+                    )
+                    auto_approve_denied.append({"rule_id": real_id, "reason": denied})
         else:
             refreshed.append(real_id)
 
@@ -417,6 +543,7 @@ def generate_candidates(
         "refreshed": refreshed,
         "skipped": skipped,
         "auto_approved": auto_approved,
+        "auto_approve_denied": auto_approve_denied,
         "total_patterns": len(patterns),
         "emitted": len(inserted) + len(refreshed),
     }

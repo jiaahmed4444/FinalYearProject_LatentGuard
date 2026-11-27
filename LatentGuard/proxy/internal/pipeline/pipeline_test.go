@@ -74,7 +74,8 @@ func newPipeline(t *testing.T, mlURL string) (http.Handler, *SafeMode) {
 	safe := &SafeMode{}
 	upstream := upstreamServer(t)
 	t.Cleanup(upstream.Close)
-	return Handler(waf, mlc, nil /* nil store ok */, safe, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	engine := &EngineState{}
+	var upstreamHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Forward to the test upstream.
 		req, _ := http.NewRequest(r.Method, upstream.URL+r.URL.RequestURI(), r.Body)
 		req.Header = r.Header
@@ -86,7 +87,8 @@ func newPipeline(t *testing.T, mlURL string) (http.Handler, *SafeMode) {
 		defer resp.Body.Close()
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
-	})), safe
+	})
+	return Handler(waf, mlc, nil /* nil store ok */, safe, engine, upstreamHandler), safe
 }
 
 func TestPipeline_BenignAllowed(t *testing.T) {

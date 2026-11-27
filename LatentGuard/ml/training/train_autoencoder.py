@@ -82,6 +82,14 @@ def main() -> int:
     p.add_argument("--candidate", action="store_true",
                    help="write to autoencoder.candidate.* paths instead of the live "
                         "files (M11 HITL gate). The promoter renames on approve.")
+    p.add_argument("--short-path-oversample", type=int, default=4,
+                   help="replicate benign rows with length < --short-path-threshold "
+                        "this many extra times before fitting (see gotcha in "
+                        "docs/gotchas.md about EarlyStopping+restore_best_weights "
+                        "discarding convergence on an underrepresented minority "
+                        "shape like '/'). 0 disables.")
+    p.add_argument("--short-path-threshold", type=int, default=12,
+                   help="length cutoff for --short-path-oversample")
     args = p.parse_args()
 
     print(f"[autoencoder] loading benign split (max={args.max}) ...", flush=True)
@@ -98,6 +106,23 @@ def main() -> int:
         if not extra:
             print("[autoencoder] WARN: --augment-mongo set but 0 rows matched. "
                   "Did you run datasets/crawl_dvwa_benign.py first?", file=sys.stderr)
+
+    if args.short_path_oversample > 0:
+        # Short paths (chiefly "/") are a tiny, tightly-clustered minority
+        # shape (~2% of rows) once mixed with CSIC + the rest of the benign
+        # crawl. EarlyStopping(restore_best_weights=True) picks the epoch
+        # that best fits val_loss, which is dominated by the majority shape
+        # -- it reverts past the point where the minority cluster would also
+        # converge, leaving it with a fixed, elevated reconstruction error
+        # that sits right at the percentile threshold and gets blocked.
+        # Replicating it before the split raises its share of both train AND
+        # validation loss, so early stopping no longer discards its fit.
+        short = [f for f in feats if f.length < args.short_path_threshold]
+        if short:
+            feats = feats + short * args.short_path_oversample
+            print(f"[autoencoder] oversampled {len(short)} short-path (<{args.short_path_threshold} "
+                  f"chars) rows x{args.short_path_oversample} -> +{len(short) * args.short_path_oversample} rows",
+                  flush=True)
 
     X = features_matrix(feats)
     print(f"[autoencoder] X shape {X.shape}, feature names {FEATURE_NAMES}", flush=True)

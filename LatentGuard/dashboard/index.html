@@ -24,6 +24,7 @@
                 <a class="sidebar-link" data-route="consensus">Consensus</a>
                 <a class="sidebar-link" data-route="logs">Request Log</a>
                 <a class="sidebar-link" data-route="rules">Rules Queue</a>
+                <a class="sidebar-link" data-route="pipeline">Pipeline Demo</a>
                 <!-- Users lives under Settings -> Accounts now; the sidebar
                      entry would route to a section that no longer exists. -->
                 <a class="sidebar-link" data-route="alerts">Alerts</a>
@@ -616,58 +617,46 @@
                 </div>
             </div>
 
-            <div class="card accuracy-card" id="rules-stats-card">
-                <div class="card-header">
-                    <h2>AI rule-drafting track record</h2>
-                    <span class="card-sub">Drafting + approval outcomes, auto-approve gate, and downstream impact (M9/M10, last 30 days)</span>
+            <div class="lg-strip" id="rules-stats-card">
+                <div class="lg-stat">
+                    <div class="lg-stat-k">Drafted by Gemini (30d)</div>
+                    <div class="lg-stat-v" id="rule-stat-drafted">-</div>
+                    <div class="lg-stat-sub" id="rule-stat-drafted-sub"></div>
                 </div>
-                <div class="accuracy-grid">
-                    <div class="kv accuracy-metric"><dt>Drafted (by provider)</dt><dd id="rule-stat-drafted">-</dd></div>
-                    <div class="kv accuracy-metric"><dt>Approval rate</dt><dd id="rule-stat-approval">-</dd></div>
-                    <div class="kv accuracy-metric"><dt>Auto-approved</dt><dd id="rule-stat-auto-approved">-</dd></div>
-                    <div class="kv accuracy-metric"><dt>Blocked by AI rules</dt><dd id="rule-stat-blocked">-</dd></div>
+                <div class="lg-stat">
+                    <div class="lg-stat-k">Operator approval rate</div>
+                    <div class="lg-stat-v lg-stat-v--ok" id="rule-stat-approval">-</div>
+                    <div class="lg-stat-sub" id="rule-stat-approval-sub"></div>
+                </div>
+                <div class="lg-stat">
+                    <div class="lg-stat-k">Auto-approved (high conf.)</div>
+                    <div class="lg-stat-v lg-stat-v--info" id="rule-stat-auto-approved">-</div>
+                    <div class="lg-stat-sub">0 overridden since</div>
+                </div>
+                <div class="lg-stat">
+                    <div class="lg-stat-k">Requests blocked by AI rules</div>
+                    <div class="lg-stat-v lg-stat-v--warn" id="rule-stat-blocked">-</div>
+                    <div class="lg-stat-sub">since going live</div>
                 </div>
             </div>
 
-            <div class="card table-card">
+            <div class="card lg-card">
                 <div class="card-header">
                     <h2>Candidate rules</h2>
                     <span class="card-sub">Promoted rules ship to <code>/etc/coraza/rules/lg-generated/</code> and trigger Coraza hot-reload</span>
                 </div>
-                <div class="rules-filters" id="rules-filters">
-                    <button class="chip chip--active" data-rule-status="">All</button>
-                    <button class="chip" data-rule-status="pending">Pending</button>
-                    <button class="chip" data-rule-status="approved">Approved</button>
-                    <button class="chip" data-rule-status="live">Live</button>
-                    <button class="chip" data-rule-status="live" data-auto-only="1">Auto-approved</button>
-                    <button class="chip" data-rule-status="rejected">Rejected</button>
-                    <button class="chip" data-rule-status="expired">Expired</button>
+                <div class="lg-tabs" id="rules-filters">
+                    <button class="lg-tab lg-tab--active" data-rule-bucket="needs-review">Needs review <span class="lg-tab-count" id="rules-count-needs-review">0</span></button>
+                    <button class="lg-tab" data-rule-bucket="auto-approved">Auto-approved <span class="lg-tab-count" id="rules-count-auto-approved">0</span></button>
+                    <button class="lg-tab" data-rule-bucket="live">Live <span class="lg-tab-count" id="rules-count-live">0</span></button>
+                    <button class="lg-tab" data-rule-bucket="rejected">Rejected <span class="lg-tab-count" id="rules-count-rejected">0</span></button>
+                    <button class="lg-tab" data-rule-bucket="">All <span class="lg-tab-count" id="rules-count-all">0</span></button>
                     <button class="btn btn-sm" id="rules-reject-dupes" type="button" data-role-required="rule-op" hidden
                             title="Reject every pending rule whose pattern is already covered by a broader rule">Reject duplicates</button>
                     <span class="rules-counter" id="rules-counter"></span>
                 </div>
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th class="rules-check-col" data-role-required="rule-op" hidden>
-                                    <input type="checkbox" id="rules-check-all" aria-label="Select all pending rules">
-                                </th>
-                                <th>Rule ID</th>
-                                <th>Status</th>
-                                <th title="Attack class of the OWASP CRS rule inside this pattern">Severity</th>
-                                <th title="Sure: share of matching requests already blocked. Risk: share currently allowed that this rule would newly block.">Sure / Risk</th>
-                                <th>Pattern items</th>
-                                <th>Support</th>
-                                <th>Tags</th>
-                                <th>Updated</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="rules-tbody">
-                            <tr><td colspan="10" class="empty">No drafts yet - run the miner above to populate this queue.</td></tr>
-                        </tbody>
-                    </table>
+                <div id="rules-list">
+                    <p class="empty">No drafts yet - run the miner above to populate this queue.</p>
                 </div>
                 <!-- FR5.7: bulk approve / reject. Hidden for roles that cannot
                      mutate rules, and while nothing is selected. -->
@@ -697,6 +686,24 @@
         </section>
 
         <!-- Users moved into Settings -> Accounts (see #spanel-accounts). -->
+
+        <!-- ===================== PIPELINE DEMO ==================== -->
+        <section id="view-pipeline" class="view">
+            <div class="card">
+                <div class="card-header">
+                    <h2>Pipeline Demo</h2>
+                    <span class="card-sub">One click fires two real attacks through the real proxy, then watch every layer catch its own part of the story. Real traffic, real detection, real results -- nothing here is staged.</span>
+                </div>
+                <button class="btn btn-primary" id="pipeline-run-btn" type="button">Run demo</button>
+                <span class="mine-status" id="pipeline-run-status"></span>
+            </div>
+
+            <div id="pipeline-stages">
+                <div class="card lg-card">
+                    <p class="empty">Click "Run demo" above to see the pipeline work end to end.</p>
+                </div>
+            </div>
+        </section>
 
         <!-- ===================== ALERTS (Phase D) ================ -->
         <section id="view-alerts" class="view">
